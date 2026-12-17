@@ -1,5 +1,3 @@
-import nodemailer from "nodemailer";
-
 const sendFeedbackEmail = async ({
   name,
   email,
@@ -7,33 +5,37 @@ const sendFeedbackEmail = async ({
   category,
   message,
 }) => {
-  const smtpUser = process.env.SMTP_USER;
-  const smtpPass = process.env.SMTP_PASS;
+  const apiKey = process.env.RESEND_API_KEY;
 
-  // Configurable recipient with temporary fallback
   const feedbackEmail =
     process.env.FEEDBACK_EMAIL || "paisaura.official@gmail.com";
 
-  if (!smtpUser || !smtpPass) {
-    throw new Error("Email service is not configured.");
+  const fromEmail =
+    process.env.RESEND_FROM_EMAIL || "PEOPRISM Support <onboarding@resend.dev>";
+
+  if (!apiKey) {
+    throw new Error("Resend API key is not configured.");
   }
 
-  const transporter = nodemailer.createTransport({
-    service: "gmail",
-    auth: {
-      user: smtpUser,
-      pass: smtpPass,
-    },
-  });
+  const controller = new AbortController();
 
-  const mailOptions = {
-    from: `"PEOPRISM Support" <${smtpUser}>`,
-    to: feedbackEmail,
-    replyTo: email,
+  const timeout = setTimeout(() => {
+    controller.abort();
+  }, 10000);
 
-    subject: `PEOPRISM Feedback: ${subject.replace(/[\r\n]/g, " ")}`,
-
-    text: `
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [feedbackEmail],
+        reply_to: email,
+        subject: `PEOPRISM Feedback: ${subject.replace(/[\r\n]/g, " ")}`,
+        text: `
 New Feedback Received - PEOPRISM
 
 Name: ${name}
@@ -46,10 +48,23 @@ ${message}
 
 --------------------------------
 PEOPRISM - People First. Progress Always.
-    `,
-  };
+        `,
+      }),
+      signal: controller.signal,
+    });
 
-  return transporter.sendMail(mailOptions);
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.message || "Resend email delivery failed."
+      );
+    }
+
+    return result;
+  } finally {
+    clearTimeout(timeout);
+  }
 };
 
 export default sendFeedbackEmail;
