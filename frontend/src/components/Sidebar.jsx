@@ -37,8 +37,25 @@ function Sidebar({ profileName }) {
   const role = user?.role;
 
   const isGuestEmployee = isGuest && guestView === "employee";
-
   const isGuestManagement = isGuest && !isGuestEmployee;
+
+  // OFFICIAL PEOPRISM BRAND ICON
+  const BrandIcon = ({ size = 42 }) => (
+    <img
+      src="/peoprism-icon-512.png"
+      alt="PEOPRISM"
+      width={size}
+      height={size}
+      style={{
+        width: size,
+        height: size,
+        objectFit: "cover",
+        borderRadius: "11px",
+        flexShrink: 0,
+        display: "block",
+      }}
+    />
+  );
 
   // PWA INSTALL PROMPT
 
@@ -109,151 +126,47 @@ function Sidebar({ profileName }) {
   // ADMIN NAVIGATION
 
   const adminMenu = [
-    {
-      name: "Dashboard",
-      icon: LayoutDashboard,
-      path: "/",
-    },
-    {
-      name: "Employees",
-      icon: Users,
-      path: "/employees",
-    },
-    {
-      name: "Departments",
-      icon: Building2,
-      path: "/departments",
-    },
-    {
-      name: "Attendance",
-      icon: CalendarCheck,
-      path: "/attendance",
-    },
-    {
-      name: "Leave Management",
-      icon: CalendarDays,
-      path: "/leaves",
-    },
-    {
-      name: "Performance",
-      icon: TrendingUp,
-      path: "/performance",
-    },
-    {
-      name: "Reports",
-      icon: ChartNoAxesCombined,
-      path: "/reports",
-    },
+    { name: "Dashboard", icon: LayoutDashboard, path: "/" },
+    { name: "Employees", icon: Users, path: "/employees" },
+    { name: "Departments", icon: Building2, path: "/departments" },
+    { name: "Attendance", icon: CalendarCheck, path: "/attendance" },
+    { name: "Leave Management", icon: CalendarDays, path: "/leaves" },
+    { name: "Performance", icon: TrendingUp, path: "/performance" },
+    { name: "Reports", icon: ChartNoAxesCombined, path: "/reports" },
   ];
 
   // MANAGER NAVIGATION
 
   const managerMenu = [
-    {
-      name: "Dashboard",
-      icon: LayoutDashboard,
-      path: "/",
-    },
-    {
-      name: "My Team",
-      icon: Users,
-      path: "/employees",
-    },
-    {
-      name: "My Department",
-      icon: Building2,
-      path: "/departments",
-    },
-    {
-      name: "Attendance",
-      icon: CalendarCheck,
-      path: "/attendance",
-    },
-    {
-      name: "Leave Management",
-      icon: CalendarDays,
-      path: "/leaves",
-    },
-    {
-      name: "Performance",
-      icon: TrendingUp,
-      path: "/performance",
-    },
-    {
-      name: "Reports",
-      icon: ChartNoAxesCombined,
-      path: "/reports",
-    },
+    { name: "Dashboard", icon: LayoutDashboard, path: "/" },
+    { name: "My Team", icon: Users, path: "/employees" },
+    { name: "My Department", icon: Building2, path: "/departments" },
+    { name: "Attendance", icon: CalendarCheck, path: "/attendance" },
+    { name: "Leave Management", icon: CalendarDays, path: "/leaves" },
+    { name: "Performance", icon: TrendingUp, path: "/performance" },
+    { name: "Reports", icon: ChartNoAxesCombined, path: "/reports" },
   ];
 
   // EMPLOYEE PERSONAL PORTAL
 
   const employeeMenu = [
-    {
-      name: "My Dashboard",
-      icon: LayoutDashboard,
-      path: "/",
-    },
-    {
-      name: "My Details",
-      icon: UserCircle,
-      path: "/employees",
-    },
-    {
-      name: "My Attendance",
-      icon: CalendarCheck,
-      path: "/attendance",
-    },
-    {
-      name: "My Leaves",
-      icon: CalendarDays,
-      path: "/leaves",
-    },
-    {
-      name: "My Performance",
-      icon: TrendingUp,
-      path: "/performance",
-    },
+    { name: "My Dashboard", icon: LayoutDashboard, path: "/" },
+    { name: "My Details", icon: UserCircle, path: "/employees" },
+    { name: "My Attendance", icon: CalendarCheck, path: "/attendance" },
+    { name: "My Leaves", icon: CalendarDays, path: "/leaves" },
+    { name: "My Performance", icon: TrendingUp, path: "/performance" },
   ];
 
   // GUEST MANAGEMENT PREVIEW
 
   const guestManagementMenu = [
-    {
-      name: "Dashboard",
-      icon: LayoutDashboard,
-      path: "/",
-    },
-    {
-      name: "Employees",
-      icon: Users,
-      path: "/employees",
-    },
-    {
-      name: "Departments",
-      icon: Building2,
-      path: "/departments",
-    },
-    {
-      name: "Attendance",
-      icon: CalendarCheck,
-      path: "/attendance",
-    },
-    {
-      name: "Leave Management",
-      icon: CalendarDays,
-      path: "/leaves",
-    },
-    {
-      name: "Performance",
-      icon: TrendingUp,
-      path: "/performance",
-    },
-    {
-      name: "Reports",
-      icon: ChartNoAxesCombined,
-      path: "/reports",
-    },
+    { name: "Dashboard", icon: LayoutDashboard, path: "/" },
+    { name: "Employees", icon: Users, path: "/employees" },
+    { name: "Departments", icon: Building2, path: "/departments" },
+    { name: "Attendance", icon: CalendarCheck, path: "/attendance" },
+    { name: "Leave Management", icon: CalendarDays, path: "/leaves" },
+    { name: "Performance", icon: TrendingUp, path: "/performance" },
+    { name: "Reports", icon: ChartNoAxesCombined, path: "/reports" },
   ];
 
   // SELECT MENU BY ROLE / PREVIEW
@@ -298,8 +211,7 @@ function Sidebar({ profileName }) {
 
       <header className="mobile-header">
         <div className="mobile-brand">
-          <div className="brand-logo">P</div>
-
+          <BrandIcon size={38} />
           <h2>PEOPRISM</h2>
         </div>
 
@@ -310,11 +222,7 @@ function Sidebar({ profileName }) {
           aria-label="Toggle navigation menu"
           aria-expanded={menuOpen}
         >
-          {menuOpen ? (
-            <X size={25} />
-          ) : (
-            <Menu size={25} />
-          )}
+          {menuOpen ? <X size={25} /> : <Menu size={25} />}
         </button>
       </header>
 
@@ -334,11 +242,10 @@ function Sidebar({ profileName }) {
           menuOpen ? "sidebar-open" : ""
         }`}
       >
-
         {/* BRAND */}
 
         <div className="sidebar-brand">
-          <div className="brand-logo">P</div>
+          <BrandIcon size={44} />
 
           <div>
             <h2>PEOPRISM</h2>
@@ -376,10 +283,7 @@ function Sidebar({ profileName }) {
                       : "sidebar-link"
                   }
                 >
-                  <Icon
-                    size={19}
-                    strokeWidth={1.8}
-                  />
+                  <Icon size={19} strokeWidth={1.8} />
 
                   <span>{item.name}</span>
                 </NavLink>
@@ -405,7 +309,6 @@ function Sidebar({ profileName }) {
               }
             >
               <Settings size={19} />
-
               <span>Settings</span>
             </NavLink>
           )}
@@ -422,7 +325,6 @@ function Sidebar({ profileName }) {
             }
           >
             <CircleHelp size={19} />
-
             <span>Help & Support</span>
           </NavLink>
 
@@ -434,7 +336,6 @@ function Sidebar({ profileName }) {
             onClick={handleInstall}
           >
             <Download size={18} />
-
             <span>Install App</span>
           </button>
 
@@ -448,7 +349,6 @@ function Sidebar({ profileName }) {
 
             <div className="profile-info">
               <h4>{displayName}</h4>
-
               <span>{displayRole}</span>
             </div>
 
