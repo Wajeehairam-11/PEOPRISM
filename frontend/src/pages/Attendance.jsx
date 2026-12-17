@@ -22,13 +22,9 @@ const API_BASE_URL = (
 const API_URL = `${API_BASE_URL}/attendance`;
 
 function getToday() {
-  const today = new Date();
-
-  return [
-    today.getFullYear(),
-    String(today.getMonth() + 1).padStart(2, "0"),
-    String(today.getDate()).padStart(2, "0"),
-  ].join("-");
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
 }
 
 function getPunctuality(checkIn) {
@@ -37,12 +33,14 @@ function getPunctuality(checkIn) {
   }
 
   const [time, period] = checkIn.split(" ");
+
   let [hours, minutes] = time.split(":").map(Number);
 
   if (period === "PM" && hours !== 12) hours += 12;
   if (period === "AM" && hours === 12) hours = 0;
 
   const checkInMinutes = hours * 60 + minutes;
+
   const lateMinutes = checkInMinutes - 550;
 
   if (lateMinutes > 0) {
@@ -52,7 +50,10 @@ function getPunctuality(checkIn) {
     };
   }
 
-  return { label: "On Time", minutes: 0 };
+  return {
+    label: "On Time",
+    minutes: 0,
+  };
 }
 
 function calculateWorkingHours(checkIn, checkOut) {
@@ -67,6 +68,7 @@ function calculateWorkingHours(checkIn, checkOut) {
 
   const convertToMinutes = (time) => {
     const [clock, period] = time.split(" ");
+
     let [hours, minutes] = clock.split(":").map(Number);
 
     if (period === "PM" && hours !== 12) hours += 12;
@@ -84,9 +86,13 @@ function calculateWorkingHours(checkIn, checkOut) {
 
   let totalMinutes = end - start;
 
-  if (totalMinutes < 0) totalMinutes += 24 * 60;
+  if (totalMinutes < 0) {
+    totalMinutes += 24 * 60;
+  }
 
-  return `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`;
+  return `${Math.floor(totalMinutes / 60)}h ${
+    totalMinutes % 60
+  }m`;
 }
 
 function Attendance() {
@@ -115,22 +121,24 @@ function Attendance() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [guestNotice, setGuestNotice] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
 
   const today = getToday();
+
+  // -------------------- GUEST RESTRICTION --------------------
 
   const showGuestRestriction = () => {
     setGuestNotice(true);
   };
 
-  // FETCH ATTENDANCE
+  // -------------------- FETCH ATTENDANCE --------------------
 
   const fetchAttendance = async () => {
     try {
       setLoading(true);
       setError("");
 
-      // GUEST DEMO DATA
-
+      // GUEST DATA
       if (isGuest) {
         const sampleRecords = Array.isArray(guestAttendance)
           ? guestAttendance
@@ -140,77 +148,77 @@ function Attendance() {
           (record) => record.date === today
         );
 
-        // Fallback for demo data with older dates.
         const recordsToShow =
           todayRecords.length > 0
             ? todayRecords
             : sampleRecords;
 
-        const formattedRecords = recordsToShow.map((record) => {
-          const employee = guestEmployees.find(
-            (item) =>
-              item._id === record.employeeId ||
-              item.employeeId === record.employeeId
-          );
+        const formattedRecords = recordsToShow.map(
+          (record) => {
+            const employee = guestEmployees.find(
+              (item) =>
+                item._id === record.employeeId ||
+                item.employeeId === record.employeeId
+            );
 
-          return {
-            ...record,
+            return {
+              ...record,
 
-            employeeName:
-              record.employeeName ||
-              employee?.name ||
-              `${employee?.firstName || ""} ${
-                employee?.lastName || ""
-              }`.trim() ||
-              "Sample Employee",
-
-            role:
-              employee?.role ||
-              employee?.designation ||
-              "Employee",
-
-            department:
-              employee?.department || "Not assigned",
-
-            checkIn: record.checkIn || "--",
-            checkOut: record.checkOut || "--",
-            status: record.status || "Not Checked In",
-          };
-        });
-
-        // EMPLOYEE PREVIEW FILTER
-
-        const employeePreviewRecords = isGuestEmployeePreview
-          ? formattedRecords.filter((record) => {
-              const employee = guestEmployees.find(
-                (item) => item._id === "E001"
-              );
-
-              const employeeName =
+              employeeName:
+                record.employeeName ||
                 employee?.name ||
                 `${employee?.firstName || ""} ${
                   employee?.lastName || ""
-                }`.trim();
+                }`.trim() ||
+                "Sample Employee",
 
-              return (
-                record.employeeId === "E001" ||
-                record.employee === "E001" ||
-                record.employeeName?.toLowerCase() ===
-                  employeeName.toLowerCase()
-              );
-            })
-          : formattedRecords;
+              role:
+                employee?.role ||
+                employee?.designation ||
+                "Employee",
+
+              department:
+                employee?.department || "Not assigned",
+
+              checkIn: record.checkIn || "--",
+              checkOut: record.checkOut || "--",
+              status: record.status || "Not Checked In",
+            };
+          }
+        );
+
+        const employeePreviewRecords =
+          isGuestEmployeePreview
+            ? formattedRecords.filter((record) => {
+                const employee = guestEmployees.find(
+                  (item) => item._id === "E001"
+                );
+
+                const employeeName =
+                  employee?.name ||
+                  `${employee?.firstName || ""} ${
+                    employee?.lastName || ""
+                  }`.trim();
+
+                return (
+                  record.employeeId === "E001" ||
+                  record.employee === "E001" ||
+                  record.employeeName?.toLowerCase() ===
+                    employeeName.toLowerCase()
+                );
+              })
+            : formattedRecords;
 
         setRecords(employeePreviewRecords);
         return;
       }
 
       // REGISTERED USER DATA
-
       const token = localStorage.getItem("peoprism_token");
 
       if (!token) {
         setRecords([]);
+
         throw new Error(
           "Please login again to view attendance."
         );
@@ -226,12 +234,12 @@ function Attendance() {
 
       if (!response.ok) {
         throw new Error(
-          data.message || "Unable to fetch attendance records."
+          data.message ||
+            "Unable to fetch attendance records."
         );
       }
 
       setRecords(Array.isArray(data) ? data : []);
-
     } catch (err) {
       setError(
         err.message || "Unable to load attendance records."
@@ -251,10 +259,16 @@ function Attendance() {
     guestEmployees,
   ]);
 
-    // STATISTICS
+  // -------------------- TODAY'S EMPLOYEE RECORD --------------------
 
-  const present = records.filter(
-    (item) => ["Present", "Late"].includes(item.status)
+  const todayRecord = records.find(
+    (item) => item.date === today
+  );
+
+  // -------------------- STATISTICS --------------------
+
+  const present = records.filter((item) =>
+    ["Present", "Late"].includes(item.status)
   ).length;
 
   const absent = records.filter(
@@ -282,7 +296,7 @@ function Attendance() {
     ? (present / eligibleRecords.length) * 100
     : 0;
 
-  // SEARCH
+  // -------------------- SEARCH --------------------
 
   const filteredRecords = records.filter((item) =>
     `${item.employeeName || ""} ${item.role || ""} ${
@@ -292,57 +306,93 @@ function Attendance() {
       .includes(search.toLowerCase())
   );
 
-  const getCurrentTime = () =>
-    new Date().toLocaleTimeString("en-US", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+  // -------------------- API HELPER --------------------
 
-  // CHECK IN
+  const getAuthHeaders = () => {
+    const token = localStorage.getItem("peoprism_token");
 
-  const checkIn = async (id) => {
+    if (!token) {
+      throw new Error("Please login again.");
+    }
+
+    return {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    };
+  };
+
+  // -------------------- CHECK IN --------------------
+
+  const checkIn = async (id = null) => {
     if (isGuest) {
       showGuestRestriction();
       return;
     }
 
-    const record = records.find((item) => item._id === id);
+    if (actionLoading) return;
 
     if (
-      !record ||
-      record.status === "On Leave" ||
-      record.status === "Inactive" ||
-      (record.checkIn && record.checkIn !== "--")
+      todayRecord &&
+      todayRecord.checkIn &&
+      todayRecord.checkIn !== "--"
     ) {
+      setError("You have already checked in today.");
       return;
     }
 
     try {
-      const token = localStorage.getItem("peoprism_token");
+      setActionLoading(true);
+      setError("");
 
-      if (!token) {
-        throw new Error("Please login again.");
+      const headers = getAuthHeaders();
+
+      let response;
+
+      // EMPLOYEE: POST creates today's attendance automatically.
+      if (isEmployee) {
+        response = await fetch(API_URL, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({}),
+        });
+      } else {
+        // ADMIN / MANAGER: update existing record.
+        if (!id) {
+          throw new Error(
+            "Please select an employee attendance record."
+          );
+        }
+
+        const record = records.find(
+          (item) => item._id === id
+        );
+
+        if (!record) {
+          throw new Error("Attendance record not found.");
+        }
+
+        const currentTime = new Date().toLocaleTimeString(
+          "en-US",
+          {
+            hour: "2-digit",
+            minute: "2-digit",
+            timeZone: "Asia/Kolkata",
+          }
+        );
+
+        response = await fetch(`${API_URL}/${id}`, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            checkIn: currentTime,
+
+            status:
+              getPunctuality(currentTime).minutes > 0
+                ? "Late"
+                : "Present",
+          }),
+        });
       }
-
-      const currentTime = getCurrentTime();
-
-      const response = await fetch(`${API_URL}/${id}`, {
-        method: "PUT",
-
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-
-        body: JSON.stringify({
-          checkIn: currentTime,
-
-          status:
-            getPunctuality(currentTime).minutes > 0
-              ? "Late"
-              : "Present",
-        }),
-      });
 
       const data = await response.json();
 
@@ -353,13 +403,14 @@ function Attendance() {
       }
 
       await fetchAttendance();
-
     } catch (err) {
       setError(err.message || "Check-in failed.");
+    } finally {
+      setActionLoading(false);
     }
   };
 
-  // CHECK OUT
+  // -------------------- CHECK OUT --------------------
 
   const checkOut = async (id) => {
     if (isGuest) {
@@ -367,7 +418,11 @@ function Attendance() {
       return;
     }
 
-    const record = records.find((item) => item._id === id);
+    if (actionLoading) return;
+
+    const record = records.find(
+      (item) => item._id === id
+    );
 
     if (
       !record ||
@@ -379,22 +434,23 @@ function Attendance() {
     }
 
     try {
-      const token = localStorage.getItem("peoprism_token");
-
-      if (!token) {
-        throw new Error("Please login again.");
-      }
+      setActionLoading(true);
+      setError("");
 
       const response = await fetch(`${API_URL}/${id}`, {
         method: "PUT",
 
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers: getAuthHeaders(),
 
         body: JSON.stringify({
-          checkOut: getCurrentTime(),
+          checkOut: new Date().toLocaleTimeString(
+            "en-US",
+            {
+              hour: "2-digit",
+              minute: "2-digit",
+              timeZone: "Asia/Kolkata",
+            }
+          ),
         }),
       });
 
@@ -407,13 +463,14 @@ function Attendance() {
       }
 
       await fetchAttendance();
-
     } catch (err) {
       setError(err.message || "Check-out failed.");
+    } finally {
+      setActionLoading(false);
     }
   };
 
-  // ROLE-BASED ACTION VISIBILITY
+  // -------------------- ROLE-BASED ACTION VISIBILITY --------------------
 
   const canTakeAttendanceAction = (item) => {
     if (isGuest) return false;
@@ -422,29 +479,30 @@ function Attendance() {
 
     if (isManager) {
       return (
-        item.department?.toLowerCase() ===
-        user?.department?.toLowerCase()
+        String(item.department || "").toLowerCase() ===
+        String(user?.department || "").toLowerCase()
       );
     }
 
     if (isEmployee) {
       return (
-        item.employeeName?.toLowerCase() ===
-          user?.name?.toLowerCase() ||
-        records.length === 1
+        String(item.user?._id || item.user || "") ===
+          String(user?._id || user?.id || "") ||
+        String(item.employeeName || "").toLowerCase() ===
+          String(user?.name || "").toLowerCase()
       );
     }
 
     return false;
   };
 
-  // STATISTICS CARDS
+  // -------------------- STATISTICS CARDS --------------------
 
   const stats = [
     {
       label: isPersonalView
-  ? "My Attendance Records"
-  : "Attendance Records",
+        ? "My Attendance Records"
+        : "Attendance Records",
       value: records.length,
       icon: Users,
       color: "purple",
@@ -468,6 +526,18 @@ function Attendance() {
       color: "orange",
     },
   ];
+
+  const isUnavailable = (item) =>
+    [
+      "On Leave",
+      "Inactive",
+    ].includes(item.status) ||
+    [
+      "On Leave",
+      "Inactive",
+    ].includes(item.employmentStatus);
+
+  // -------------------- RENDER --------------------
 
   return (
     <div className="attendance-page">
@@ -605,6 +675,103 @@ function Attendance() {
         </div>
       )}
 
+      {/* EMPLOYEE CHECK IN / CHECK OUT PANEL */}
+
+      {isEmployee && !isGuest && (
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "16px",
+            padding: "20px 22px",
+            marginBottom: "22px",
+            background: "#E7F7F4",
+            border: "1px solid #B8E3DC",
+            borderRadius: "14px",
+          }}
+        >
+          <div>
+            <h3
+              style={{
+                margin: "0 0 6px",
+                color: "#075E63",
+              }}
+            >
+              My Daily Attendance
+            </h3>
+
+            <p
+              style={{
+                margin: 0,
+                fontSize: "13px",
+                color: "#477B78",
+              }}
+            >
+              {todayRecord?.checkIn &&
+              todayRecord.checkIn !== "--"
+                ? todayRecord.checkOut &&
+                  todayRecord.checkOut !== "--"
+                  ? `You completed your attendance today. Check-in: ${todayRecord.checkIn}`
+                  : `Checked in at ${todayRecord.checkIn}. Don't forget to check out.`
+                : "You haven't checked in today. Mark your attendance here."}
+            </p>
+          </div>
+
+          {!todayRecord ||
+          !todayRecord.checkIn ||
+          todayRecord.checkIn === "--" ? (
+            <button
+              type="button"
+              className="checkin-btn"
+              onClick={() => checkIn()}
+              disabled={loading || actionLoading}
+              style={{
+                padding: "12px 22px",
+                opacity: actionLoading ? 0.7 : 1,
+                cursor: actionLoading ? "wait" : "pointer",
+              }}
+            >
+              <LogIn size={16} style={{ marginRight: 7 }} />
+
+              {actionLoading ? "Please wait..." : "Check In"}
+            </button>
+          ) : todayRecord.checkOut &&
+            todayRecord.checkOut !== "--" ? (
+            <span
+              style={{
+                padding: "11px 18px",
+                borderRadius: "9px",
+                background: "#D0EFE5",
+                color: "#08744D",
+                fontWeight: 600,
+              }}
+            >
+              Attendance Completed
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="checkout-btn"
+              onClick={() => checkOut(todayRecord._id)}
+              disabled={loading || actionLoading}
+              style={{
+                padding: "12px 22px",
+                opacity: actionLoading ? 0.7 : 1,
+                cursor: actionLoading ? "wait" : "pointer",
+              }}
+            >
+              <LogOut size={16} style={{ marginRight: 7 }} />
+
+              {actionLoading
+                ? "Please wait..."
+                : "Check Out"}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* STATISTICS */}
 
       <div className="attendance-stats">
@@ -653,15 +820,14 @@ function Attendance() {
               <div
                 className="attendance-progress-fill"
                 style={{
-                 width: `${attendanceRate}%`,
+                  width: `${attendanceRate}%`,
                 }}
               />
             </div>
 
             <div className="attendance-progress-labels">
               <span>
-                {attendanceRate.toFixed(1)}
-                % Present
+                {attendanceRate.toFixed(1)}% Present
               </span>
 
               <span>
@@ -748,7 +914,7 @@ function Attendance() {
                     Loading attendance...
                   </td>
                 </tr>
-              ) : error ? (
+              ) : error && records.length === 0 ? (
                 <tr>
                   <td
                     colSpan="8"
@@ -763,32 +929,25 @@ function Attendance() {
                     const canAct =
                       canTakeAttendanceAction(item);
 
-                                        const isUnavailable =
-                      item.status === "On Leave" ||
-                      item.status === "Inactive" ||
-                      item.employmentStatus === "On Leave" ||
-                      item.employmentStatus === "Inactive";
+                    const unavailable =
+                      isUnavailable(item);
 
                     const canCheckIn =
                       canAct &&
-                      !isUnavailable &&
+                      !unavailable &&
                       (!item.checkIn ||
                         item.checkIn === "--");
 
                     const canCheckOut =
                       canAct &&
-                      !isUnavailable &&
+                      !unavailable &&
                       item.checkIn &&
                       item.checkIn !== "--" &&
                       (!item.checkOut ||
                         item.checkOut === "--");
 
                     return (
-                      <tr
-                        key={
-                          item._id || item.employeeName
-                        }
-                      >
+                      <tr key={item._id}>
                         <td>
                           <div className="attendance-employee">
                             <div className="attendance-avatar">
@@ -817,7 +976,6 @@ function Attendance() {
                         <td>
                           <span className="attendance-time">
                             <LogIn size={14} />
-
                             {item.checkIn || "--"}
                           </span>
                         </td>
@@ -825,7 +983,6 @@ function Attendance() {
                         <td>
                           <span className="attendance-time">
                             <LogOut size={14} />
-
                             {item.checkOut || "--"}
                           </span>
                         </td>
@@ -835,7 +992,7 @@ function Attendance() {
                             className={`attendance-status ${
                               (item.status || "")
                                 .toLowerCase()
-                                .replace(" ", "-")
+                                .replace(/\s+/g, "-")
                             }`}
                           >
                             {item.status}
@@ -874,25 +1031,47 @@ function Attendance() {
                           <div className="attendance-actions">
                             {canAct ? (
                               <>
-                                <button
-                                  className="checkin-btn"
-                                  onClick={() =>
-                                    checkIn(item._id)
-                                  }
-                                  disabled={!canCheckIn}
-                                >
-                                  Check In
-                                </button>
+                                {isEmployee ? (
+                                  <span>
+                                    {item.checkOut &&
+                                    item.checkOut !== "--"
+                                      ? "Completed"
+                                      : item.checkIn &&
+                                        item.checkIn !== "--"
+                                      ? "Checked In"
+                                      : "Use Check In above"}
+                                  </span>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="checkin-btn"
+                                      onClick={() =>
+                                        checkIn(item._id)
+                                      }
+                                      disabled={
+                                        !canCheckIn ||
+                                        actionLoading
+                                      }
+                                    >
+                                      Check In
+                                    </button>
 
-                                <button
-                                  className="checkout-btn"
-                                  onClick={() =>
-                                    checkOut(item._id)
-                                  }
-                                  disabled={!canCheckOut}
-                                >
-                                  Check Out
-                                </button>
+                                    <button
+                                      type="button"
+                                      className="checkout-btn"
+                                      onClick={() =>
+                                        checkOut(item._id)
+                                      }
+                                      disabled={
+                                        !canCheckOut ||
+                                        actionLoading
+                                      }
+                                    >
+                                      Check Out
+                                    </button>
+                                  </>
+                                )}
                               </>
                             ) : (
                               <span>View Only</span>
