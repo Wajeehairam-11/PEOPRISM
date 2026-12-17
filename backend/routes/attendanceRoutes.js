@@ -148,9 +148,7 @@ router.get("/", async (req, res) => {
       return res.status(200).json(records);
     }
 
-    if (
-      !["Admin", "Manager"].includes(req.user.role)
-    ) {
+    if (!["Admin", "Manager"].includes(req.user.role)) {
       return res.status(403).json({
         message: "Access denied.",
       });
@@ -195,9 +193,7 @@ router.post("/", async (req, res) => {
     }
 
     // ADMIN / MANAGER: employeeId is required
-    else if (
-      ["Admin", "Manager"].includes(req.user.role)
-    ) {
+    else if (["Admin", "Manager"].includes(req.user.role)) {
       const { employeeId } = req.body;
 
       if (!employeeId) {
@@ -374,9 +370,7 @@ router.post("/", async (req, res) => {
 
 router.put("/:id", async (req, res) => {
   try {
-    const record = await Attendance.findById(
-      req.params.id
-    );
+    const record = await Attendance.findById(req.params.id);
 
     if (!record) {
       return res.status(404).json({
@@ -441,9 +435,7 @@ router.put("/:id", async (req, res) => {
     }
 
     // ADMIN / MANAGER UPDATE
-    if (
-      !["Admin", "Manager"].includes(req.user.role)
-    ) {
+    if (!["Admin", "Manager"].includes(req.user.role)) {
       return res.status(403).json({
         message: "Access denied.",
       });
@@ -509,9 +501,7 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    const record = await Attendance.findById(
-      req.params.id
-    );
+    const record = await Attendance.findById(req.params.id);
 
     if (!record) {
       return res.status(404).json({

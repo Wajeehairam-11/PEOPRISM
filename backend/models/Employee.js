@@ -74,7 +74,7 @@ const employeeSchema = new mongoose.Schema(
   }
 );
 
-// Employee IDs must be unique when provided.
+// Employee IDs must be unique when present.
 employeeSchema.index(
   { employeeId: 1 },
   {

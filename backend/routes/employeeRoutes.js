@@ -26,6 +26,100 @@ const getEmployeeName = (employee) =>
 const isValidEmail = (email) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
+// Generate unique sequential Employee ID.
+const generateEmployeeId = async () => {
+  const existingEmployees = await Employee.find({
+    employeeId: /^EMP\d+$/i,
+  })
+    .select("employeeId")
+    .lean();
+
+  let highestNumber = 0;
+
+  for (const employee of existingEmployees) {
+    const match = employee.employeeId.match(/^EMP(\d+)$/i);
+
+    if (match) {
+      highestNumber = Math.max(
+        highestNumber,
+        Number(match[1])
+      );
+    }
+  }
+
+  const counters = mongoose.connection.collection("counters");
+
+  await counters.updateOne(
+    { _id: "employeeId" },
+    {
+      $max: {
+        seq: highestNumber,
+      },
+    },
+    { upsert: true }
+  );
+
+  const counter = await counters.findOneAndUpdate(
+    { _id: "employeeId" },
+    {
+      $inc: {
+        seq: 1,
+      },
+    },
+    {
+      upsert: true,
+      returnDocument: "after",
+    }
+  );
+
+  const sequence = counter?.seq;
+
+  if (!Number.isSafeInteger(sequence)) {
+    throw new Error("Unable to generate Employee ID.");
+  }
+
+  return `EMP${String(sequence).padStart(3, "0")}`;
+};
+
+// Assign IDs to existing employees that do not have one.
+const assignMissingEmployeeIds = async () => {
+  const employees = await Employee.find({
+    $or: [
+      { employeeId: { $exists: false } },
+      { employeeId: null },
+      { employeeId: "" },
+    ],
+  }).select("_id employeeId");
+
+  let assigned = 0;
+
+  for (const employee of employees) {
+    const employeeId = await generateEmployeeId();
+
+    const result = await Employee.updateOne(
+      {
+        _id: employee._id,
+        $or: [
+          { employeeId: { $exists: false } },
+          { employeeId: null },
+          { employeeId: "" },
+        ],
+      },
+      {
+        $set: {
+          employeeId,
+        },
+      }
+    );
+
+    if (result.modifiedCount === 1) {
+      assigned++;
+    }
+  }
+
+  return assigned;
+};
+
 // GET EMPLOYEES
 router.get("/", async (req, res) => {
   try {
@@ -61,6 +155,30 @@ router.get("/", async (req, res) => {
   }
 });
 
+// ASSIGN MISSING EMPLOYEE IDs
+router.post("/assign-missing-ids", async (req, res) => {
+  try {
+    if (req.user.role !== "Admin") {
+      return res.status(403).json({
+        message: "Only Admin can assign Employee IDs.",
+      });
+    }
+
+    const assigned = await assignMissingEmployeeIds();
+
+    return res.status(200).json({
+      message: `${assigned} missing Employee ID(s) assigned successfully.`,
+      assigned,
+    });
+  } catch (error) {
+    console.error("Assign Employee IDs error:", error);
+
+    return res.status(500).json({
+      message: error.message || "Unable to assign Employee IDs.",
+    });
+  }
+});
+
 // ADD EMPLOYEE
 router.post("/", async (req, res) => {
   try {
@@ -73,7 +191,6 @@ router.post("/", async (req, res) => {
     }
 
     const {
-      employeeId,
       firstName,
       lastName,
       email,
@@ -115,7 +232,8 @@ router.post("/", async (req, res) => {
         user.department?.trim().toLowerCase()
     ) {
       return res.status(403).json({
-        message: "You can add employees only to your assigned department.",
+        message:
+          "You can add employees only to your assigned department.",
       });
     }
 
@@ -148,8 +266,10 @@ router.post("/", async (req, res) => {
       });
     }
 
+    const employeeId = await generateEmployeeId();
+
     const employee = await Employee.create({
-      employeeId: employeeId?.trim() || undefined,
+      employeeId,
       firstName: firstName.trim(),
       lastName: lastName?.trim() || "",
       email: normalizedEmail,
