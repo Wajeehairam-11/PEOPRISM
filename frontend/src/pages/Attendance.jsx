@@ -40,7 +40,6 @@ function getPunctuality(checkIn) {
   if (period === "AM" && hours === 12) hours = 0;
 
   const checkInMinutes = hours * 60 + minutes;
-
   const lateMinutes = checkInMinutes - 550;
 
   if (lateMinutes > 0) {
@@ -116,6 +115,8 @@ function Attendance() {
   const isPersonalView =
     isEmployee || isGuestEmployeePreview;
 
+  const canMarkOwnAttendance = !isGuest;
+
   const [records, setRecords] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -124,6 +125,10 @@ function Attendance() {
   const [actionLoading, setActionLoading] = useState(false);
 
   const today = getToday();
+
+  const currentUserId = String(
+    user?._id || user?.id || ""
+  );
 
   // -------------------- GUEST RESTRICTION --------------------
 
@@ -259,11 +264,36 @@ function Attendance() {
     guestEmployees,
   ]);
 
-  // -------------------- TODAY'S EMPLOYEE RECORD --------------------
+  // -------------------- TODAY'S PERSONAL RECORD --------------------
 
-  const todayRecord = records.find(
-    (item) => item.date === today
+  const myTodayRecord = records.find((item) => {
+    const recordUserId = String(
+      item.user?._id || item.user || ""
+    );
+
+    return (
+      item.date === today &&
+      currentUserId &&
+      recordUserId === currentUserId
+    );
+  });
+
+  // Employee compatibility: older employee records may not have
+  // the same user reference format as newly created records.
+  const employeeTodayRecord = records.find(
+    (item) =>
+      item.date === today &&
+      (
+        String(item.user?._id || item.user || "") ===
+          currentUserId ||
+        String(item.employeeName || "").toLowerCase() ===
+          String(user?.name || "").toLowerCase()
+      )
   );
+
+  const todayRecord = isEmployee
+    ? employeeTodayRecord
+    : myTodayRecord;
 
   // -------------------- STATISTICS --------------------
 
@@ -331,7 +361,9 @@ function Attendance() {
 
     if (actionLoading) return;
 
+    // Prevent duplicate personal check-in.
     if (
+      !id &&
       todayRecord &&
       todayRecord.checkIn &&
       todayRecord.checkIn !== "--"
@@ -348,21 +380,16 @@ function Attendance() {
 
       let response;
 
-      // EMPLOYEE: POST creates today's attendance automatically.
-      if (isEmployee) {
+      // EMPLOYEE / ADMIN / MANAGER PERSONAL CHECK-IN
+      // No employeeId is sent for personal attendance.
+      if (isEmployee || !id) {
         response = await fetch(API_URL, {
           method: "POST",
           headers,
           body: JSON.stringify({}),
         });
       } else {
-        // ADMIN / MANAGER: update existing record.
-        if (!id) {
-          throw new Error(
-            "Please select an employee attendance record."
-          );
-        }
-
+        // ADMIN / MANAGER: CHECK-IN FOR AN EMPLOYEE
         const record = records.find(
           (item) => item._id === id
         );
@@ -487,7 +514,7 @@ function Attendance() {
     if (isEmployee) {
       return (
         String(item.user?._id || item.user || "") ===
-          String(user?._id || user?.id || "") ||
+          currentUserId ||
         String(item.employeeName || "").toLowerCase() ===
           String(user?.name || "").toLowerCase()
       );
@@ -675,9 +702,12 @@ function Attendance() {
         </div>
       )}
 
-      {/* EMPLOYEE CHECK IN / CHECK OUT PANEL */}
+      {/* PERSONAL CHECK IN / CHECK OUT PANEL */}
 
-      {isEmployee && !isGuest && (
+<h2 style={{ color: "red" }}>
+  TEST - UPDATED ATTENDANCE PAGE
+</h2>
+      {canMarkOwnAttendance && (
         <div
           style={{
             display: "flex",
