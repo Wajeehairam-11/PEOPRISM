@@ -136,7 +136,19 @@ function Auth() {
       <div className="auth-card">
 
         <div className="auth-brand">
-          <div className="auth-logo">P</div>
+          <img
+  src="/peoprism-icon-512.png"
+  alt="PEOPRISM Logo"
+  className="auth-logo"
+  style={{
+    width: "76px",
+    height: "76px",
+    objectFit: "cover",
+    borderRadius: "18px",
+    display: "block",
+    margin: "0 auto 12px",
+  }}
+/>
           <h1>PEOPRISM</h1>
           <p>People First. Progress Always.</p>
         </div>
