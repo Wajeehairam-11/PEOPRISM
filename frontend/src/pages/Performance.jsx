@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+
 import {
   TrendingUp,
   Target,
@@ -10,9 +11,17 @@ import {
   Pencil,
   Trash2,
   X,
+  Info,
 } from "lucide-react";
 
-const API = "http://localhost:5000/api";
+import { useAuth } from "../context/AuthContext";
+import { useGuestData } from "../context/GuestDataContext";
+
+const API_BASE_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:5000/api"
+).replace(/\/+$/, "");
+
+const API = API_BASE_URL;
 
 const emptyForm = {
   employeeId: "",
@@ -23,6 +32,30 @@ const emptyForm = {
 };
 
 function Performance() {
+  const {
+    user,
+    isGuest,
+    guestView,
+    isAdmin,
+    isManager,
+  } = useAuth();
+
+  const isEmployee = user?.role === "Employee";
+
+  const isGuestEmployeePreview =
+    isGuest && guestView === "employee";
+
+  const isPersonalView =
+    isEmployee || isGuestEmployeePreview;
+
+  const canManage =
+    !isGuest && (isAdmin || isManager);
+
+  const {
+    performance: guestPerformance,
+    employees: guestEmployees,
+  } = useGuestData();
+
   const [records, setRecords] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [search, setSearch] = useState("");
@@ -33,25 +66,137 @@ function Performance() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  // LOAD PERFORMANCE RECORDS AND EMPLOYEES
+
   const fetchData = async () => {
     try {
       setLoading(true);
       setError("");
 
-      const [performanceResponse, employeeResponse] = await Promise.all([
-        fetch(`${API}/performance`),
-        fetch(`${API}/employees`),
-      ]);
+      // GUEST MODE
 
-      if (!performanceResponse.ok || !employeeResponse.ok) {
-        throw new Error("Unable to load data.");
+      if (isGuest) {
+        const formattedEmployees = guestEmployees.map((employee) => {
+          const nameParts = (
+            employee.name ||
+            `${employee.firstName || ""} ${employee.lastName || ""}`
+          )
+            .trim()
+            .split(" ");
+
+          return {
+            ...employee,
+            firstName: nameParts[0] || "",
+            lastName: nameParts.slice(1).join(" "),
+            designation:
+              employee.role || employee.designation || "",
+            employmentStatus:
+              employee.status || employee.employmentStatus || "Active",
+          };
+        });
+
+        setEmployees(formattedEmployees);
+
+        let formattedRecords = guestPerformance.map((record) => {
+          const employee = formattedEmployees.find(
+            (item) =>
+              item._id === record.employeeId ||
+              item._id === record.employee ||
+              item.name === record.employeeName
+          );
+
+          return {
+            ...record,
+            employeeName:
+              record.employeeName ||
+              record.name ||
+              employee?.name ||
+              "Sample Employee",
+            role:
+              record.role ||
+              employee?.designation ||
+              "Employee",
+            department:
+              record.department ||
+              employee?.department ||
+              "Not assigned",
+            goals: Number(record.goals) || 0,
+            completed: Number(record.completed) || 0,
+            rating: Number(record.rating) || 0,
+            feedback: record.feedback || "",
+          };
+        });
+
+        // EMPLOYEE PREVIEW: ONLY E001 RECORD
+
+        if (isGuestEmployeePreview) {
+          const previewEmployee = formattedEmployees.find(
+            (employee) => employee._id === "E001"
+          );
+
+          const previewName = (
+            previewEmployee?.name ||
+            "Aarav Sharma"
+          ).trim().toLowerCase();
+
+          formattedRecords = formattedRecords.filter((record) => {
+            const recordName = (
+              record.employeeName || ""
+            ).trim().toLowerCase();
+
+            const employeeId =
+              record.employeeId ||
+              record.employee?._id ||
+              record.employee;
+
+            return (
+              employeeId === "E001" ||
+              employeeId === previewEmployee?._id ||
+              recordName === previewName
+            );
+          });
+        }
+
+        setRecords(formattedRecords);
+        return;
       }
+
+      // REGISTERED USER
+
+      const token = localStorage.getItem("peoprism_token");
+
+      if (!token) {
+        throw new Error("Session expired. Please log in again.");
+      }
+
+      const headers = {
+        Authorization: `Bearer ${token}`,
+      };
+
+      const [performanceResponse, employeeResponse] =
+        await Promise.all([
+          fetch(`${API}/performance`, { headers }),
+          fetch(`${API}/employees`, { headers }),
+        ]);
 
       const performanceData = await performanceResponse.json();
       const employeeData = await employeeResponse.json();
 
-      setRecords(performanceData);
-      setEmployees(employeeData);
+      if (!performanceResponse.ok || !employeeResponse.ok) {
+        throw new Error(
+          performanceData.message ||
+            employeeData.message ||
+            "Unable to load performance data."
+        );
+      }
+
+      setRecords(
+        Array.isArray(performanceData) ? performanceData : []
+      );
+
+      setEmployees(
+        Array.isArray(employeeData) ? employeeData : []
+      );
     } catch (err) {
       setError(err.message || "Something went wrong.");
     } finally {
@@ -61,7 +206,15 @@ function Performance() {
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [
+    isGuest,
+    guestView,
+    user,
+    guestPerformance,
+    guestEmployees,
+  ]);
+
+  // PERFORMANCE STATISTICS
 
   const totalGoals = records.reduce(
     (total, record) => total + Number(record.goals || 0),
@@ -76,7 +229,8 @@ function Performance() {
   const averageRating =
     records.length > 0
       ? records.reduce(
-          (total, record) => total + Number(record.rating || 0),
+          (total, record) =>
+            total + Number(record.rating || 0),
           0
         ) / records.length
       : 0;
@@ -87,7 +241,9 @@ function Performance() {
       : 0;
 
   const filteredEmployees = records.filter((record) =>
-    `${record.employeeName} ${record.role} ${record.department}`
+    `${record.employeeName || ""} ${record.role || ""} ${
+      record.department || ""
+    }`
       .toLowerCase()
       .includes(search.toLowerCase())
   );
@@ -98,24 +254,38 @@ function Performance() {
     return "Needs Improvement";
   };
 
-  const openAddForm = () => {
+  // ADD PERFORMANCE
+
+  const handleAddPerformance = () => {
+    if (!canManage) return;
+
     setEditingId(null);
     setForm(emptyForm);
     setError("");
     setShowForm(true);
   };
 
-  const openEditForm = (record) => {
+  // EDIT PERFORMANCE
+
+  const handleEditPerformance = (record) => {
+    if (!canManage) return;
+
     const employee = employees.find(
       (item) =>
+        item._id === record.employee ||
+        item._id === record.employeeId ||
         `${item.firstName} ${item.lastName || ""}`.trim() ===
-        record.employeeName
+          record.employeeName
     );
 
     setEditingId(record._id);
 
     setForm({
-      employeeId: employee?._id || "",
+      employeeId:
+        employee?._id ||
+        record.employee ||
+        record.employeeId ||
+        "",
       rating: record.rating,
       goals: record.goals,
       completed: record.completed,
@@ -126,15 +296,24 @@ function Performance() {
     setShowForm(true);
   };
 
+  // FORM INPUT CHANGE
+
   const handleChange = (e) => {
-    setForm({
-      ...form,
+    if (!canManage) return;
+
+    setForm((previous) => ({
+      ...previous,
       [e.target.name]: e.target.value,
-    });
+    }));
   };
+
+  // ADD OR UPDATE PERFORMANCE
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    if (!canManage) return;
+
     setError("");
 
     const selectedEmployee = employees.find(
@@ -149,6 +328,15 @@ function Performance() {
     const goals = Number(form.goals);
     const completed = Number(form.completed);
     const rating = Number(form.rating);
+
+    if (
+      !Number.isFinite(goals) ||
+      !Number.isFinite(completed) ||
+      !Number.isFinite(rating)
+    ) {
+      setError("Please enter valid numbers.");
+      return;
+    }
 
     if (completed > goals) {
       setError("Completed goals cannot exceed total goals.");
@@ -165,18 +353,32 @@ function Performance() {
       return;
     }
 
+    const employeeName =
+      `${selectedEmployee.firstName} ${
+        selectedEmployee.lastName || ""
+      }`.trim();
+
     const payload = {
-      employeeName: `${selectedEmployee.firstName} ${selectedEmployee.lastName || ""}`.trim(),
-      role: selectedEmployee.designation,
+      employeeId: selectedEmployee._id,
+      employeeName,
+      role:
+        selectedEmployee.designation ||
+        selectedEmployee.role,
       department: selectedEmployee.department,
       rating,
       goals,
       completed,
-      feedback: form.feedback,
+      feedback: form.feedback.trim(),
     };
 
     try {
       setSaving(true);
+
+      const token = localStorage.getItem("peoprism_token");
+
+      if (!token) {
+        throw new Error("Session expired. Please log in again.");
+      }
 
       const response = await fetch(
         editingId
@@ -186,6 +388,7 @@ function Performance() {
           method: editingId ? "PUT" : "POST",
           headers: {
             "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify(payload),
         }
@@ -194,7 +397,9 @@ function Performance() {
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "Unable to save performance.");
+        throw new Error(
+          result.message || "Unable to save performance."
+        );
       }
 
       setShowForm(false);
@@ -203,29 +408,58 @@ function Performance() {
 
       await fetchData();
     } catch (err) {
-      setError(err.message);
+      setError(err.message || "Unable to save performance.");
     } finally {
       setSaving(false);
     }
   };
 
+  // DELETE PERFORMANCE
+
   const handleDelete = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this record?")) {
+    if (!canManage) return;
+
+    if (
+      !window.confirm(
+        "Are you sure you want to delete this record?"
+      )
+    ) {
       return;
     }
 
     try {
-      const response = await fetch(`${API}/performance/${id}`, {
-        method: "DELETE",
-      });
+      setError("");
+
+      const token = localStorage.getItem("peoprism_token");
+
+      if (!token) {
+        throw new Error("Session expired. Please log in again.");
+      }
+
+      const response = await fetch(
+        `${API}/performance/${id}`,
+        {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      const result = await response.json();
 
       if (!response.ok) {
-        throw new Error("Unable to delete performance record.");
+        throw new Error(
+          result.message ||
+            "Unable to delete performance record."
+        );
       }
 
       await fetchData();
     } catch (err) {
-      setError(err.message);
+      setError(
+        err.message || "Unable to delete performance record."
+      );
     }
   };
 
@@ -236,31 +470,85 @@ function Performance() {
   return (
     <div className="performance-page">
 
+      {/* GUEST DEMO BANNER */}
+
+      {isGuest && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            padding: "14px 18px",
+            marginBottom: "24px",
+            borderRadius: "12px",
+            background: "#DDF2EF",
+            border: "1px solid #B8E3DC",
+            color: "#075E63",
+          }}
+        >
+          <Info size={20} />
+
+          <div>
+            <strong style={{ fontSize: "14px" }}>
+              Guest Demo Mode — Sample Data
+            </strong>
+
+            <p
+              style={{
+                margin: "4px 0 0",
+                fontSize: "12px",
+              }}
+            >
+              {isGuestEmployeePreview
+                ? "You are viewing sample performance records for Aarav Sharma."
+                : "You are exploring PEOPRISM using sample employee data. These are not real employee records."}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* PAGE HEADER */}
-      <div
-        className="performance-header"
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: "20px",
-          flexWrap: "wrap",
-        }}
-      >
+
+      <div className="performance-header">
         <div>
           <div className="performance-breadcrumb">
             WORKSPACE / PERFORMANCE
           </div>
 
-          <h1>Performance Management</h1>
+          <h1>
+            {isPersonalView
+              ? "My Performance"
+              : isGuest
+              ? "Performance Demo"
+              : isManager
+              ? "Department Performance"
+              : "Performance Management"}
+          </h1>
 
           <p>
-            Track employee performance, goals and achievements.
+            {isPersonalView
+              ? "View your performance ratings, goals and manager feedback."
+              : isGuest
+              ? "Explore sample employee performance records."
+              : "Track employee performance, goals and achievements."}
           </p>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-          <div className="performance-date">
+        <div
+          style={{
+            width: "440px",
+            maxWidth: "100%",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "stretch",
+            gap: "12px",
+            flexShrink: 0,
+          }}
+        >
+          <div
+            className="performance-date"
+            style={{ alignSelf: "flex-end" }}
+          >
             {new Date().toLocaleDateString("en-IN", {
               day: "2-digit",
               month: "short",
@@ -268,80 +556,133 @@ function Performance() {
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={openAddForm}
-            className="performance-add-button"
-          >
-            <Plus size={17} />
-            Add Performance
-          </button>
+          {canManage && (
+            <button
+              className="add-employee-btn"
+              onClick={handleAddPerformance}
+              type="button"
+              style={{ alignSelf: "flex-end" }}
+            >
+              <Plus size={18} />
+              Add Performance
+            </button>
+          )}
         </div>
       </div>
 
       {/* STATISTICS */}
+
       <div className="performance-stats">
 
         <div className="performance-stat-card">
           <div className="performance-stat-icon purple">
             <Users size={21} />
           </div>
-          <p>Total Employees</p>
-          <h2>{records.length}</h2>
-          <span>Employees evaluated</span>
+
+          <p>
+            {isPersonalView
+              ? "My Evaluations"
+              : "Total Evaluations"}
+          </p>
+
+          <h2>{loading ? "..." : records.length}</h2>
+
+          <span>
+            {isPersonalView
+              ? "Your performance records"
+              : "Employees evaluated"}
+          </span>
         </div>
 
         <div className="performance-stat-card">
           <div className="performance-stat-icon orange">
             <Star size={21} />
           </div>
+
           <p>Average Rating</p>
-          <h2>{averageRating.toFixed(1)} / 5</h2>
-          <span>Overall performance</span>
+
+          <h2>
+            {loading ? "..." : `${averageRating.toFixed(1)} / 5`}
+          </h2>
+
+          <span>
+            {isPersonalView
+              ? "Your average rating"
+              : "Overall performance"}
+          </span>
         </div>
 
         <div className="performance-stat-card">
           <div className="performance-stat-icon green">
             <Target size={21} />
           </div>
+
           <p>Goals Completed</p>
-          <h2>{completedGoals}/{totalGoals}</h2>
-          <span>Across all employees</span>
+
+          <h2>
+            {loading ? "..." : `${completedGoals}/${totalGoals}`}
+          </h2>
+
+          <span>
+            {isPersonalView
+              ? "Your completed goals"
+              : "Across accessible employees"}
+          </span>
         </div>
 
         <div className="performance-stat-card">
           <div className="performance-stat-icon blue">
             <TrendingUp size={21} />
           </div>
+
           <p>Completion Rate</p>
-          <h2>{completionRate}%</h2>
-          <span>Goal achievement rate</span>
+
+          <h2>{loading ? "..." : `${completionRate}%`}</h2>
+
+          <span>
+            {isPersonalView
+              ? "Your goal achievement"
+              : "Goal achievement rate"}
+          </span>
         </div>
 
       </div>
 
       {/* PERFORMANCE TABLE */}
+
       <div className="performance-table-card">
 
         <div className="performance-table-header">
           <div>
-            <h2>Employee Performance</h2>
-            <p>Review employee ratings and goal progress.</p>
+            <h2>
+              {isPersonalView
+                ? "My Performance Records"
+                : "Employee Performance"}
+            </h2>
+
+            <p>
+              {isPersonalView
+                ? "Your ratings, goal progress and manager feedback."
+                : "Review employee ratings and goal progress."}
+            </p>
           </div>
 
-          <div className="performance-search">
-            <Search size={17} />
-            <input
-              type="text"
-              placeholder="Search employees..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
+          {!isPersonalView && (
+            <div className="performance-search">
+              <Search size={17} />
+
+              <input
+                type="text"
+                placeholder="Search employees..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+          )}
         </div>
 
         {error && !showForm && (
-          <p style={{ color: "#d94b55", padding: "12px 20px" }}>
+          <p className="performance-error">
             {error}
           </p>
         )}
@@ -358,15 +699,28 @@ function Performance() {
                 <th>PROGRESS</th>
                 <th>FEEDBACK</th>
                 <th>STATUS</th>
-                <th>ACTIONS</th>
+                {canManage && <th>ACTIONS</th>}
               </tr>
             </thead>
 
             <tbody>
+
               {loading ? (
                 <tr>
-                  <td colSpan="8" className="performance-empty">
+                  <td
+                    colSpan={canManage ? 8 : 7}
+                    className="performance-empty"
+                  >
                     Loading performance records...
+                  </td>
+                </tr>
+              ) : error && records.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={canManage ? 8 : 7}
+                    className="performance-empty"
+                  >
+                    {error}
                   </td>
                 </tr>
               ) : filteredEmployees.length > 0 ? (
@@ -382,7 +736,6 @@ function Performance() {
 
                   return (
                     <tr key={record._id}>
-
                       <td>
                         <div className="performance-employee">
                           <div className="performance-avatar">
@@ -400,7 +753,10 @@ function Performance() {
 
                       <td>
                         <span className="performance-rating">
-                          <Star size={14} fill="currentColor" />
+                          <Star
+                            size={14}
+                            fill="currentColor"
+                          />
                           {Number(record.rating).toFixed(1)}
                         </span>
                       </td>
@@ -414,7 +770,9 @@ function Performance() {
                           <div className="performance-progress-track">
                             <div
                               className="performance-progress-fill"
-                              style={{ width: `${progress}%` }}
+                              style={{
+                                width: `${progress}%`,
+                              }}
                             />
                           </div>
 
@@ -431,91 +789,83 @@ function Performance() {
 
                       <td>
                         <span
-                          className={`performance-status ${status.toLowerCase().replaceAll(" ", "-")}`}
+                          className={`performance-status ${status
+                            .toLowerCase()
+                            .replaceAll(" ", "-")}`}
                         >
                           {status}
                         </span>
                       </td>
 
-                      <td>
-                        <div style={{ display: "flex", gap: "8px" }}>
-                          <button
-                            type="button"
-                            onClick={() => openEditForm(record)}
-                            title="Edit"
-                          >
-                            <Pencil size={16} />
-                          </button>
+                      {canManage && (
+                        <td>
+                          <div className="performance-actions">
 
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(record._id)}
-                            title="Delete"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </td>
+                            <button
+                              type="button"
+                              className="edit-btn"
+                              onClick={() =>
+                                handleEditPerformance(record)
+                              }
+                              title="Edit"
+                            >
+                              <Pencil size={16} />
+                            </button>
 
+                            <button
+                              type="button"
+                              className="delete-btn"
+                              onClick={() =>
+                                handleDelete(record._id)
+                              }
+                              title="Delete"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
               ) : (
                 <tr>
-                  <td colSpan="8" className="performance-empty">
+                  <td
+                    colSpan={canManage ? 8 : 7}
+                    className="performance-empty"
+                  >
                     {search
                       ? "No matching performance records found."
-                      : "No performance records yet. Click Add Performance to get started."}
+                      : isPersonalView
+                      ? "Your performance has not been evaluated yet."
+                      : "No performance records available."}
                   </td>
                 </tr>
               )}
-            </tbody>
 
+            </tbody>
           </table>
         </div>
       </div>
 
-      {/* ADD / EDIT FORM */}
-      {showForm && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(25, 15, 30, 0.55)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 1000,
-            padding: "20px",
-          }}
-        >
-          <div
-            style={{
-              background: "#fff",
-              borderRadius: "18px",
-              padding: "26px",
-              width: "100%",
-              maxWidth: "520px",
-              maxHeight: "90vh",
-              overflowY: "auto",
-            }}
-          >
+      {/* ADD / EDIT MODAL */}
 
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: "22px",
-              }}
-            >
+      {showForm && canManage && (
+        <div className="employee-modal-overlay">
+
+          <div className="employee-modal">
+
+            <div className="modal-header">
               <div>
-                <h2 style={{ margin: 0 }}>
-                  {editingId ? "Edit Performance" : "Add Performance"}
+                <h2>
+                  {editingId
+                    ? "Edit Performance"
+                    : "Add Performance"}
                 </h2>
 
-                <p style={{ margin: "6px 0 0", color: "#777" }}>
-                  Enter employee performance details.
+                <p>
+                  Enter employee performance details below.
                 </p>
               </div>
 
@@ -525,12 +875,31 @@ function Performance() {
                   setShowForm(false);
                   setError("");
                 }}
+                className="modal-close"
+                disabled={saving}
               >
                 <X size={21} />
               </button>
             </div>
 
             <form onSubmit={handleSubmit}>
+
+              {error && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: "11px 13px",
+                    marginBottom: "14px",
+                    borderRadius: "9px",
+                    background: "#FCEBED",
+                    border: "1px solid #F3C5CB",
+                    color: "#B42332",
+                    fontSize: "13px",
+                  }}
+                >
+                  {error}
+                </div>
+              )}
 
               <label>Employee</label>
 
@@ -540,19 +909,22 @@ function Performance() {
                 onChange={handleChange}
                 required
                 disabled={Boolean(editingId)}
-                style={inputStyle}
               >
                 <option value="">Select employee</option>
 
                 {employees.map((employee) => (
-                  <option key={employee._id} value={employee._id}>
-                    {employee.firstName} {employee.lastName} — {employee.department}
+                  <option
+                    key={employee._id}
+                    value={employee._id}
+                  >
+                    {employee.firstName} {employee.lastName} —{" "}
+                    {employee.department}
                   </option>
                 ))}
               </select>
 
               {selectedEmployee && (
-                <p style={{ color: "#777", fontSize: "13px" }}>
+                <p className="performance-designation">
                   Designation: {selectedEmployee.designation}
                 </p>
               )}
@@ -561,7 +933,6 @@ function Performance() {
 
               <input
                 type="number"
-                className="performance-number-input"
                 name="rating"
                 min="0"
                 max="5"
@@ -569,37 +940,35 @@ function Performance() {
                 value={form.rating}
                 onChange={handleChange}
                 onWheel={(e) => e.currentTarget.blur()}
+                placeholder="Enter rating"
                 required
-                style={inputStyle}
               />
 
               <label>Total Goals</label>
 
               <input
                 type="number"
-                className="performance-number-input"
                 name="goals"
                 min="0"
                 value={form.goals}
                 onChange={handleChange}
                 onWheel={(e) => e.currentTarget.blur()}
+                placeholder="Enter total goals"
                 required
-                style={inputStyle}
               />
 
               <label>Completed Goals</label>
 
               <input
                 type="number"
-                className="performance-number-input"
                 name="completed"
                 min="0"
                 max={form.goals || undefined}
                 value={form.completed}
                 onChange={handleChange}
                 onWheel={(e) => e.currentTarget.blur()}
+                placeholder="Enter completed goals"
                 required
-                style={inputStyle}
               />
 
               <label>Manager Feedback</label>
@@ -610,38 +979,48 @@ function Performance() {
                 value={form.feedback}
                 onChange={handleChange}
                 placeholder="Enter performance feedback..."
-                style={{ ...inputStyle, resize: "vertical" }}
+                style={{
+                  width: "100%",
+                  padding: "12px 13px",
+                  border: "1px solid #e9e1eb",
+                  borderRadius: "9px",
+                  outline: "none",
+                  background: "#fdfbfd",
+                  color: "#392b40",
+                  fontSize: "12px",
+                  marginBottom: "17px",
+                  resize: "vertical",
+                  boxSizing: "border-box",
+                  fontFamily: "inherit",
+                }}
               />
 
-              {error && (
-                <p style={{ color: "#d94b55", fontSize: "13px" }}>
-                  {error}
-                </p>
-              )}
+              <div className="modal-buttons">
 
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "flex-end",
-                  gap: "10px",
-                  marginTop: "18px",
-                }}
-              >
                 <button
                   type="button"
+                  className="cancel-btn"
                   onClick={() => {
                     setShowForm(false);
                     setError("");
                   }}
-                  style={secondaryButtonStyle}
+                  disabled={saving}
                 >
                   Cancel
                 </button>
 
                 <button
                   type="submit"
+                  className="save-employee-btn"
                   disabled={saving || employees.length === 0}
-                  style={primaryButtonStyle}
+                  style={{
+                    background: "#075E63",
+                    color: "#FFFFFF",
+                    border: "1px solid #075E63",
+                    borderRadius: "10px",
+                    cursor: saving ? "not-allowed" : "pointer",
+                    opacity: saving ? 0.7 : 1,
+                  }}
                 >
                   {saving
                     ? "Saving..."
@@ -649,10 +1028,11 @@ function Performance() {
                     ? "Update Performance"
                     : "Save Performance"}
                 </button>
+
               </div>
 
               {employees.length === 0 && (
-                <p style={{ color: "#d94b55", fontSize: "13px" }}>
+                <p className="performance-error">
                   Add employees first before recording performance.
                 </p>
               )}
@@ -665,35 +1045,5 @@ function Performance() {
     </div>
   );
 }
-
-const inputStyle = {
-  display: "block",
-  width: "100%",
-  padding: "11px 12px",
-  margin: "7px 0 16px",
-  border: "1px solid #e3dce5",
-  borderRadius: "9px",
-  fontSize: "14px",
-  boxSizing: "border-box",
-  background: "#fff",
-};
-
-const primaryButtonStyle = {
-  background: "#9847B5",
-  color: "#fff",
-  border: "none",
-  borderRadius: "9px",
-  padding: "11px 16px",
-  cursor: "pointer",
-};
-
-const secondaryButtonStyle = {
-  background: "#f2edf3",
-  color: "#301638",
-  border: "none",
-  borderRadius: "9px",
-  padding: "11px 16px",
-  cursor: "pointer",
-};
 
 export default Performance;
