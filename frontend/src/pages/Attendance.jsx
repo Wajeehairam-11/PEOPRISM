@@ -115,7 +115,8 @@ function Attendance() {
   const isPersonalView =
     isEmployee || isGuestEmployeePreview;
 
-  const canMarkOwnAttendance = !isGuest;
+ const canMarkOwnAttendance =
+  !isGuest && (isAdmin || isManager || isEmployee);
 
   const [records, setRecords] = useState([]);
   const [search, setSearch] = useState("");
@@ -703,10 +704,6 @@ function Attendance() {
       )}
 
       {/* PERSONAL CHECK IN / CHECK OUT PANEL */}
-
-<h2 style={{ color: "red" }}>
-  TEST - UPDATED ATTENDANCE PAGE
-</h2>
       {canMarkOwnAttendance && (
         <div
           style={{
