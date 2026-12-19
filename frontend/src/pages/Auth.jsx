@@ -45,7 +45,7 @@ function Auth() {
   const [resetEmail, setResetEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
 
   // OTP TIMER AND SPAM REMINDER
   const [showSpamReminder, setShowSpamReminder] = useState(false);
@@ -253,6 +253,7 @@ function Auth() {
 
       setOtp("");
       setNewPassword("");
+      setConfirmNewPassword("");
     } catch (err) {
       setError(err.message);
     } finally {
