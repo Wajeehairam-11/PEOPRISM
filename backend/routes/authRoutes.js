@@ -15,7 +15,6 @@ import {
 
 import authMiddleware from "../middleware/authMiddleware.js";
 import crypto from "crypto";
-import nodemailer from "nodemailer";
 
 const router = express.Router();
 
@@ -125,22 +124,6 @@ router.get("/admin-setup-status", async (req, res) => {
     });
   }
 });
-
-const createMailTransporter = () => {
-  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
-    throw new Error("SMTP email configuration is missing.");
-  }
-
-  return nodemailer.createTransport({
-    host: process.env.SMTP_HOST || "smtp.gmail.com",
-    port: Number(process.env.SMTP_PORT || 587),
-    secure: process.env.SMTP_SECURE === "true",
-    auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS,
-    },
-  });
-};
 
 // --------------------------------------------------
 // LEGACY SETUP ADMIN
@@ -427,11 +410,6 @@ router.post("/signup", async (req, res) => {
     });
   }
 });
-// --------------------------------------------------
-// CREATE MANAGER
-// Creates Manager User + Employee record together.
-// --------------------------------------------------
-
 router.post("/create-manager", authMiddleware, async (req, res) => {
   let session;
 
@@ -841,6 +819,9 @@ router.post("/create-admin", authMiddleware, async (req, res) => {
 // --------------------------------------------------
 // LOGIN
 // --------------------------------------------------
+// --------------------------------------------------
+// LOGIN
+// --------------------------------------------------
 
 router.post("/login", async (req, res) => {
   try {
@@ -996,6 +977,7 @@ router.post("/login", async (req, res) => {
     });
   }
 });
+
 // --------------------------------------------------
 // UPDATE MY PROFILE
 // --------------------------------------------------
@@ -1074,7 +1056,6 @@ router.put("/profile", authMiddleware, async (req, res) => {
     let updatedUser;
 
     await session.withTransaction(async () => {
-      // Authenticated user only
       const currentUser = await User.findById(
         req.userId
       ).session(session);
@@ -1085,7 +1066,6 @@ router.put("/profile", authMiddleware, async (req, res) => {
 
       const oldEmail = currentUser.email;
 
-      // Check duplicate User email
       if (
         normalizedEmail !== undefined &&
         normalizedEmail !== oldEmail
@@ -1100,7 +1080,6 @@ router.put("/profile", authMiddleware, async (req, res) => {
         }
       }
 
-      // Find linked Employee record
       const employeeQuery = {
         user: currentUser._id,
       };
@@ -1113,7 +1092,6 @@ router.put("/profile", authMiddleware, async (req, res) => {
         employeeQuery
       ).session(session);
 
-      // Check duplicate Employee email
       if (
         normalizedEmail !== undefined &&
         normalizedEmail !== oldEmail &&
@@ -1129,7 +1107,6 @@ router.put("/profile", authMiddleware, async (req, res) => {
         }
       }
 
-      // Update User details
       if (normalizedName !== undefined) {
         currentUser.name = normalizedName;
       }
@@ -1142,7 +1119,6 @@ router.put("/profile", authMiddleware, async (req, res) => {
         currentUser.phone = normalizedPhone;
       }
 
-      // Synchronize linked Employee record
       if (employeeRecord) {
         if (normalizedName !== undefined) {
           const nameParts = normalizedName.split(/\s+/);
@@ -1356,13 +1332,38 @@ router.post("/forgot-password", async (req, res) => {
     await user.save();
 
     try {
-      const transporter = createMailTransporter();
+      // RESEND EMAIL API
+      const resendApiKey = process.env.RESEND_API_KEY;
+      const resendFromEmail = process.env.RESEND_FROM_EMAIL;
 
-      await transporter.sendMail({
-        from: process.env.SMTP_USER,
-        to: user.email,
-        subject: "PEOPRISM - Password Reset OTP",
-        text: `Hello ${user.name},
+      if (!resendApiKey || !resendFromEmail) {
+        throw new Error(
+          "Resend email configuration is missing. Set RESEND_API_KEY and RESEND_FROM_EMAIL."
+        );
+      }
+
+      // Escape user name before inserting it into HTML.
+      const safeName = String(user.name || "there")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+      const emailResponse = await fetch(
+        "https://api.resend.com/emails",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            from: resendFromEmail,
+            to: [user.email],
+            subject: "PEOPRISM - Password Reset OTP",
+
+            text: `Hello ${user.name || "there"},
 
 Your PEOPRISM password reset OTP is: ${otp}
 
@@ -1372,25 +1373,63 @@ If you did not request this password reset, please ignore this email.
 
 PEOPRISM
 People First. Progress Always.`,
-        html: `
-          <div style="font-family:Arial,sans-serif;max-width:500px;margin:auto;padding:24px;color:#164e50;">
-            <h2>PEOPRISM Password Reset</h2>
-            <p>Hello ${user.name},</p>
-            <p>Your password reset OTP is:</p>
-            <h1 style="letter-spacing:8px;color:#008b8b;">${otp}</h1>
-            <p>This OTP is valid for <strong>10 minutes</strong>.</p>
-            <p>If you did not request this password reset, please ignore this email.</p>
-            <hr />
-            <p>PEOPRISM - People First. Progress Always.</p>
-          </div>
-        `,
-      });
+
+            html: `
+              <div style="font-family:Arial,sans-serif;max-width:500px;margin:auto;padding:24px;color:#164e50;">
+                <h2>PEOPRISM Password Reset</h2>
+
+                <p>Hello ${safeName},</p>
+
+                <p>Your password reset OTP is:</p>
+
+                <h1 style="letter-spacing:8px;color:#008b8b;">
+                  ${otp}
+                </h1>
+
+                <p>
+                  This OTP is valid for
+                  <strong>10 minutes</strong>.
+                </p>
+
+                <p>
+                  If you did not request this password reset,
+                  please ignore this email.
+                </p>
+
+                <hr />
+
+                <p>
+                  PEOPRISM - People First. Progress Always.
+                </p>
+              </div>
+            `,
+          }),
+          signal: AbortSignal.timeout(15000),
+        }
+      );
+
+      const emailResult = await emailResponse
+        .json()
+        .catch(() => ({}));
+
+      if (!emailResponse.ok) {
+        console.error("Resend API error:", emailResult);
+
+        throw new Error(
+          emailResult.message ||
+          emailResult.error ||
+          "Resend failed to send password reset email."
+        );
+      }
+
     } catch (mailError) {
       console.error("Password reset email error:", mailError);
 
+      // Clear OTP if email delivery fails.
       user.resetPasswordOtpHash = undefined;
       user.resetPasswordOtpExpires = undefined;
       user.resetPasswordOtpRequestedAt = undefined;
+
       await user.save();
 
       return res.status(503).json({
@@ -1401,6 +1440,7 @@ People First. Progress Always.`,
     return res.status(200).json({
       message: genericMessage,
     });
+
   } catch (error) {
     console.error("Forgot password error:", error);
 
@@ -1459,6 +1499,7 @@ router.post("/reset-password", async (req, res) => {
       user.resetPasswordOtpHash = undefined;
       user.resetPasswordOtpExpires = undefined;
       user.resetPasswordOtpRequestedAt = undefined;
+
       await user.save();
 
       return res.status(400).json({
@@ -1495,6 +1536,7 @@ router.post("/reset-password", async (req, res) => {
     return res.status(200).json({
       message: "Password reset successfully. Please login with your new password.",
     });
+
   } catch (error) {
     console.error("Reset password error:", error);
 
@@ -1503,7 +1545,6 @@ router.post("/reset-password", async (req, res) => {
     });
   }
 });
-
 
 // --------------------------------------------------
 // EXPORT ROUTER
