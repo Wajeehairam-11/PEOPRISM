@@ -2,6 +2,13 @@ import mongoose from "mongoose";
 
 const performanceSchema = new mongoose.Schema(
   {
+    company: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Company",
+      required: true,
+      index: true,
+    },
+
     employee: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Employee",
@@ -79,13 +86,24 @@ const performanceSchema = new mongoose.Schema(
   }
 );
 
+// Employee performance history
 performanceSchema.index({
+  company: 1,
   employee: 1,
   createdAt: -1,
 });
 
+// Department-wise performance
 performanceSchema.index({
+  company: 1,
   department: 1,
+  createdAt: -1,
+});
+
+// User-created performance records
+performanceSchema.index({
+  company: 1,
+  user: 1,
   createdAt: -1,
 });
 

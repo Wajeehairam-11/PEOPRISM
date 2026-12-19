@@ -6,6 +6,7 @@ import Employee from "../models/Employee.js";
 import User from "../models/User.js";
 import Leave from "../models/Leave.js";
 import OrganizationSettings from "../models/OrganizationSettings.js";
+import Notification from "../models/Notification.js";
 
 import authMiddleware from "../middleware/authMiddleware.js";
 
@@ -13,35 +14,48 @@ const router = express.Router();
 
 router.use(authMiddleware);
 
-// -------------------- HELPERS --------------------
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
 
-const getToday = () => {
-  return new Intl.DateTimeFormat("en-CA", {
+const getCompanyId = (req) =>
+  req.companyId || req.user?.company;
+
+const getToday = () =>
+  new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
   }).format(new Date());
-};
 
-const getCurrentTime = () => {
-  return new Intl.DateTimeFormat("en-US", {
+const getCurrentTime = () =>
+  new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
     hour: "2-digit",
     minute: "2-digit",
     hour12: true,
   }).format(new Date());
-};
 
-const getAttendanceSettings = async () => {
-  const settings = await OrganizationSettings.findOne();
+const getAttendanceSettings = async (companyId) => {
+  const settings = await OrganizationSettings.findOne({
+    company: companyId,
+  });
 
   return {
-    startTime: settings?.attendanceStartTime || "09:00",
-    gracePeriod: Number(settings?.gracePeriod ?? 10),
+    startTime:
+      settings?.officeStartTime ||
+      settings?.attendanceStartTime ||
+      "09:00",
+
+    gracePeriod: Number(
+      settings?.gracePeriodMinutes ??
+      settings?.gracePeriod ??
+      10
+    ),
   };
 };
 
-const isLate = async () => {
+const isLate = async (companyId) => {
   const { startTime, gracePeriod } =
-    await getAttendanceSettings();
+    await getAttendanceSettings(companyId);
 
   const indiaTime = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Kolkata",
@@ -65,15 +79,22 @@ const isLate = async () => {
   return currentMinutes > expectedMinutes;
 };
 
-const getEmployeeForUser = async (user) => {
+const getEmployeeForUser = async (user, companyId) => {
   return Employee.findOne({
-    email: user.email,
+    company: companyId,
+    $or: [
+      { user: user._id },
+      { email: user.email },
+    ],
   });
 };
 
-const getEmployeeUser = async (employee) => {
+const getEmployeeUser = async (employee, companyId) => {
   if (employee.user) {
-    const linkedUser = await User.findById(employee.user);
+    const linkedUser = await User.findOne({
+      _id: employee.user,
+      company: companyId,
+    });
 
     if (linkedUser) {
       return linkedUser;
@@ -82,10 +103,12 @@ const getEmployeeUser = async (employee) => {
 
   return User.findOne({
     email: employee.email,
+    company: companyId,
+    role: "Employee",
   });
 };
 
-const hasApprovedLeave = async (employee, date) => {
+const hasApprovedLeave = async (employee, date, companyId) => {
   const identityConditions = [
     { employee: employee._id },
   ];
@@ -97,6 +120,7 @@ const hasApprovedLeave = async (employee, date) => {
   }
 
   return Leave.exists({
+    company: companyId,
     status: "Approved",
     from: { $lte: date },
     to: { $gte: date },
@@ -126,12 +150,39 @@ const canAccessAttendance = (user, attendance) => {
   return false;
 };
 
-// -------------------- GET ATTENDANCE --------------------
+const getAttendanceFilter = (companyId, user) => {
+  const filter = {
+    company: companyId,
+  };
+
+  if (user.role === "Manager") {
+    filter.department = user.department;
+  }
+
+  return filter;
+};
+
+// --------------------------------------------------
+// GET ATTENDANCE
+// --------------------------------------------------
 
 router.get("/", async (req, res) => {
   try {
-    if (req.user.role === "Employee") {
-      const employee = await getEmployeeForUser(req.user);
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
+    const user = req.user;
+
+    if (user.role === "Employee") {
+      const employee = await getEmployeeForUser(
+        user,
+        companyId
+      );
 
       if (!employee) {
         return res.status(404).json({
@@ -140,8 +191,9 @@ router.get("/", async (req, res) => {
       }
 
       const records = await Attendance.find({
+        company: companyId,
         $or: [
-          { user: req.user._id },
+          { user: user._id },
           { employee: employee._id },
         ],
       }).sort({ date: -1 });
@@ -149,21 +201,15 @@ router.get("/", async (req, res) => {
       return res.status(200).json(records);
     }
 
-    if (!["Admin", "Manager"].includes(req.user.role)) {
+    if (!["Admin", "Manager"].includes(user.role)) {
       return res.status(403).json({
         message: "Access denied.",
       });
     }
 
-    const query = {};
-
-    if (req.user.role === "Manager") {
-      query.department = req.user.department;
-    }
-
-    const records = await Attendance.find(query).sort({
-      date: -1,
-    });
+    const records = await Attendance.find(
+      getAttendanceFilter(companyId, user)
+    ).sort({ date: -1 });
 
     return res.status(200).json(records);
   } catch (error) {
@@ -175,11 +221,111 @@ router.get("/", async (req, res) => {
   }
 });
 
-// -------------------- CREATE / CHECK IN --------------------
+// --------------------------------------------------
+// ATTENDANCE NOTIFICATION HELPER
+// --------------------------------------------------
+
+const sendAttendanceNotifications = async ({
+  companyId,
+  recipients,
+  title,
+  message,
+  createdBy,
+}) => {
+  try {
+    const uniqueIds = [
+      ...new Set(
+        recipients
+          .filter(Boolean)
+          .map((item) => item._id.toString())
+      ),
+    ];
+
+    if (!uniqueIds.length) return;
+
+    await Notification.insertMany(
+      uniqueIds.map((userId) => ({
+        company: companyId,
+        user: userId,
+        recipient: userId,
+        title,
+        message,
+        type: "attendance",
+        createdBy,
+      }))
+    );
+  } catch (error) {
+    console.error("Attendance notification error:", error);
+  }
+};
+
+// Notify Admins and department Managers.
+const notifyAttendanceManagers = async ({
+  companyId,
+  employeeName,
+  department,
+  action,
+  createdBy,
+}) => {
+  try {
+    const admins = await User.find({
+      company: companyId,
+      role: "Admin",
+      isActive: true,
+      $or: [
+        { isCompanyOwner: true },
+        { "permissions.manageAttendance": true },
+      ],
+      _id: { $ne: createdBy },
+    }).select("_id");
+
+    const escapedDepartment = String(department || "").replace(
+      /[.*+?^${}()|[\]\\]/g,
+      "\\$&"
+    );
+
+    const managers = department
+      ? await User.find({
+          company: companyId,
+          role: "Manager",
+          department: {
+            $regex: `^${escapedDepartment}$`,
+            $options: "i",
+          },
+          isActive: true,
+          _id: { $ne: createdBy },
+        }).select("_id")
+      : [];
+
+    await sendAttendanceNotifications({
+      companyId,
+      recipients: [...admins, ...managers],
+      title: "Attendance Update",
+      message: `${employeeName} ${action}.`,
+      createdBy,
+    });
+  } catch (error) {
+    console.error(
+      "Find attendance notification recipients error:",
+      error
+    );
+  }
+};
+
+// --------------------------------------------------
+// CREATE / CHECK IN
+// --------------------------------------------------
 
 router.post("/", async (req, res) => {
   try {
-    const role = req.user.role;
+    const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     const today = getToday();
 
@@ -189,10 +335,12 @@ router.post("/", async (req, res) => {
     let department;
     let designation;
 
-    // ---------------- EMPLOYEE SELF CHECK-IN ----------------
-
-    if (role === "Employee") {
-      employee = await getEmployeeForUser(req.user);
+    // EMPLOYEE SELF CHECK-IN
+    if (user.role === "Employee") {
+      employee = await getEmployeeForUser(
+        user,
+        companyId
+      );
 
       if (!employee) {
         return res.status(404).json({
@@ -208,47 +356,36 @@ router.post("/", async (req, res) => {
         });
       }
 
-      const approvedLeave = await hasApprovedLeave(
-        employee,
-        today
-      );
-
-      if (approvedLeave) {
+      if (
+        await hasApprovedLeave(employee, today, companyId)
+      ) {
         return res.status(400).json({
-          message:
-            "Employee has approved leave for today.",
+          message: "Employee has approved leave for today.",
         });
       }
 
-      attendanceUserId = req.user._id;
+      attendanceUserId = user._id;
 
       employeeName =
-        `${employee.firstName} ${employee.lastName}`.trim();
+        `${employee.firstName} ${employee.lastName || ""}`.trim();
 
       department = employee.department || "";
-
       designation = employee.designation || "";
     }
 
-    // ---------------- ADMIN / MANAGER ----------------
-
-    else if (["Admin", "Manager"].includes(role)) {
+    // ADMIN / MANAGER
+    else if (["Admin", "Manager"].includes(user.role)) {
       const { employeeId } = req.body || {};
 
-      // CASE 1: ADMIN / MANAGER SELF CHECK-IN
-
+      // Personal check-in
       if (!employeeId) {
-        attendanceUserId = req.user._id;
-
-        employeeName = req.user.name;
-
-        department = req.user.department || "";
-
-        designation = role;
+        attendanceUserId = user._id;
+        employeeName = user.name;
+        department = user.department || "";
+        designation = user.role;
       }
 
-      // CASE 2: CHECK-IN FOR AN EMPLOYEE
-
+      // Check-in for employee
       else {
         if (!mongoose.Types.ObjectId.isValid(employeeId)) {
           return res.status(400).json({
@@ -256,7 +393,10 @@ router.post("/", async (req, res) => {
           });
         }
 
-        employee = await Employee.findById(employeeId);
+        employee = await Employee.findOne({
+          _id: employeeId,
+          company: companyId,
+        });
 
         if (!employee) {
           return res.status(404).json({
@@ -271,31 +411,30 @@ router.post("/", async (req, res) => {
           });
         }
 
-        if (role === "Manager") {
-          if (
-            String(req.user.department || "").toLowerCase() !==
+        if (
+          user.role === "Manager" &&
+          String(user.department || "").toLowerCase() !==
             String(employee.department || "").toLowerCase()
-          ) {
-            return res.status(403).json({
-              message:
-                "You can only manage employees in your department.",
-            });
-          }
+        ) {
+          return res.status(403).json({
+            message:
+              "You can only manage employees in your department.",
+          });
         }
 
-        const approvedLeave = await hasApprovedLeave(
-          employee,
-          today
-        );
-
-        if (approvedLeave) {
+        if (
+          await hasApprovedLeave(employee, today, companyId)
+        ) {
           return res.status(400).json({
             message:
               "Employee has approved leave for today.",
           });
         }
 
-        const employeeUser = await getEmployeeUser(employee);
+        const employeeUser = await getEmployeeUser(
+          employee,
+          companyId
+        );
 
         if (!employeeUser) {
           return res.status(400).json({
@@ -307,10 +446,9 @@ router.post("/", async (req, res) => {
         attendanceUserId = employeeUser._id;
 
         employeeName =
-          `${employee.firstName} ${employee.lastName}`.trim();
+          `${employee.firstName} ${employee.lastName || ""}`.trim();
 
         department = employee.department || "";
-
         designation = employee.designation || "";
       }
     } else {
@@ -319,39 +457,38 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // ---------------- FIND EXISTING RECORD ----------------
-
-    let record = null;
+    // FIND EXISTING RECORD
+    let record;
 
     if (employee) {
       record = await Attendance.findOne({
+        company: companyId,
         employee: employee._id,
         date: today,
       });
 
-      // SUPPORT LEGACY RECORDS
+      // Legacy fallback
       if (!record) {
         record = await Attendance.findOne({
+          company: companyId,
           employeeName,
           date: today,
           user: attendanceUserId,
         });
       }
     } else {
-      // ADMIN / MANAGER PERSONAL RECORD
       record = await Attendance.findOne({
+        company: companyId,
         user: attendanceUserId,
         date: today,
       });
     }
 
-    // ---------------- UPDATE EXISTING RECORD ----------------
-
+    // UPDATE EXISTING RECORD
     if (record) {
       if (record.checkIn && record.checkIn !== "--") {
         return res.status(400).json({
-          message:
-            "You have already checked in today.",
+          message: "You have already checked in today.",
         });
       }
 
@@ -364,27 +501,30 @@ router.post("/", async (req, res) => {
         });
       }
 
-      record.employee = employee
-        ? employee._id
-        : null;
-
+      record.employee = employee ? employee._id : null;
       record.employeeName = employeeName;
-
       record.user = attendanceUserId;
-
       record.department = department;
-
       record.role = designation;
-
       record.checkIn = getCurrentTime();
-
       record.checkOut = record.checkOut || "--";
 
-      record.status = (await isLate())
+      record.status = (await isLate(companyId))
         ? "Late"
         : "Present";
 
       await record.save();
+
+      // Notify Admins and Managers for employee check-in.
+      if (employee) {
+        await notifyAttendanceManagers({
+          companyId,
+          employeeName,
+          department,
+          action: `checked in at ${record.checkIn}`,
+          createdBy: user._id,
+        });
+      }
 
       return res.status(200).json({
         message: "Check-in successful.",
@@ -392,29 +532,32 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // ---------------- CREATE NEW RECORD ----------------
-
-    const late = await isLate();
+    // CREATE NEW RECORD
+    const late = await isLate(companyId);
 
     record = await Attendance.create({
+      company: companyId,
       employee: employee ? employee._id : null,
-
       employeeName,
-
       user: attendanceUserId,
-
       department,
-
       role: designation,
-
       date: today,
-
       checkIn: getCurrentTime(),
-
       checkOut: "--",
-
       status: late ? "Late" : "Present",
     });
+
+    // Notify Admins and Managers for employee check-in.
+    if (employee) {
+      await notifyAttendanceManagers({
+        companyId,
+        employeeName,
+        department,
+        action: `checked in at ${record.checkIn}`,
+        createdBy: user._id,
+      });
+    }
 
     return res.status(201).json({
       message: "Check-in successful.",
@@ -436,17 +579,31 @@ router.post("/", async (req, res) => {
   }
 });
 
-// -------------------- UPDATE / CHECK OUT --------------------
+// --------------------------------------------------
+// UPDATE / CHECK OUT
+// --------------------------------------------------
 
 router.put("/:id", async (req, res) => {
   try {
+    const companyId = getCompanyId(req);
+    const user = req.user;
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({
         message: "Invalid attendance record ID.",
       });
     }
 
-    const record = await Attendance.findById(req.params.id);
+    const record = await Attendance.findOne({
+      _id: req.params.id,
+      company: companyId,
+    });
 
     if (!record) {
       return res.status(404).json({
@@ -454,16 +611,15 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    if (!canAccessAttendance(req.user, record)) {
+    if (!canAccessAttendance(user, record)) {
       return res.status(403).json({
         message:
           "You are not allowed to update this attendance record.",
       });
     }
 
-    // ---------------- EMPLOYEE CHECK OUT ----------------
-
-    if (req.user.role === "Employee") {
+    // EMPLOYEE CHECK OUT
+    if (user.role === "Employee") {
       const invalidFields = Object.keys(req.body).filter(
         (field) => field !== "checkOut"
       );
@@ -505,15 +661,23 @@ router.put("/:id", async (req, res) => {
 
       await record.save();
 
+      // Notify Admins and Managers for employee checkout.
+      await notifyAttendanceManagers({
+        companyId,
+        employeeName: record.employeeName,
+        department: record.department,
+        action: `checked out at ${record.checkOut}`,
+        createdBy: user._id,
+      });
+
       return res.status(200).json({
         message: "Check-out successful.",
         attendance: record,
       });
     }
 
-    // ---------------- ADMIN / MANAGER UPDATE ----------------
-
-    if (!["Admin", "Manager"].includes(req.user.role)) {
+    // ADMIN / MANAGER UPDATE
+    if (!["Admin", "Manager"].includes(user.role)) {
       return res.status(403).json({
         message: "Access denied.",
       });
@@ -551,9 +715,21 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    // PERSONAL ADMIN / MANAGER CHECK-OUT
+    if (user.role === "Manager") {
+      if (
+        String(user.department || "").toLowerCase() !==
+        String(record.department || "").toLowerCase()
+      ) {
+        return res.status(403).json({
+          message:
+            "You can only manage attendance in your department.",
+        });
+      }
+    }
+
+    // Personal Admin / Manager checkout
     const isOwnRecord =
-      String(record.user) === String(req.user._id);
+      String(record.user) === String(user._id);
 
     if (isOwnRecord && req.body.checkOut !== undefined) {
       if (
@@ -586,7 +762,6 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    // NORMAL ADMIN / MANAGER ATTENDANCE MANAGEMENT
     Object.assign(record, req.body);
 
     await record.save();
@@ -604,18 +779,48 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-// -------------------- DELETE ATTENDANCE --------------------
+// --------------------------------------------------
+// DELETE ATTENDANCE
+// --------------------------------------------------
 
 router.delete("/:id", async (req, res) => {
   try {
-    if (req.user.role !== "Admin") {
+    const companyId = getCompanyId(req);
+    const user = req.user;
+
+    if (user.role !== "Admin") {
       return res.status(403).json({
         message:
           "Only Admin can delete attendance records.",
       });
     }
 
-    const record = await Attendance.findById(req.params.id);
+    if (
+      !user.isCompanyOwner &&
+      !user.permissions?.manageAttendance
+    ) {
+      return res.status(403).json({
+        message:
+          "You do not have permission to delete attendance records.",
+      });
+    }
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        message: "Invalid attendance record ID.",
+      });
+    }
+
+    const record = await Attendance.findOne({
+      _id: req.params.id,
+      company: companyId,
+    });
 
     if (!record) {
       return res.status(404).json({
@@ -623,7 +828,7 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    await Attendance.findByIdAndDelete(req.params.id);
+    await record.deleteOne();
 
     return res.status(200).json({
       message:

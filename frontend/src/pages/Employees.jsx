@@ -52,6 +52,8 @@ function Employees() {
     department: department || "",
     salary: "",
     status: "Active",
+    accountRole: "Employee",
+    password: "",
   };
 
   const [form, setForm] = useState(emptyForm);
@@ -64,14 +66,24 @@ function Employees() {
     employee.name ||
     `${employee.firstName || ""} ${employee.lastName || ""}`.trim();
 
+  // FORMAT SALARY
+
+  const formatSalary = (salary) => {
+    const amount = Number(salary || 0);
+
+    if (!Number.isFinite(amount)) {
+      return "0";
+    }
+
+    return amount.toLocaleString("en-IN");
+  };
+
   // LOAD EMPLOYEES
 
   const loadEmployees = async () => {
     try {
       setLoading(true);
       setError("");
-
-      // GUEST MODE DATA
 
       if (isGuest) {
         const previewEmployees =
@@ -102,8 +114,6 @@ function Employees() {
         return;
       }
 
-      // REGISTERED USER DATA
-
       const token = localStorage.getItem("peoprism_token");
 
       if (!token) {
@@ -120,12 +130,16 @@ function Employees() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.message || "Failed to load employees.");
+        throw new Error(
+          data.message || "Failed to load employees."
+        );
       }
 
       setEmployees(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err.message || "Unable to connect to the server.");
+      setError(
+        err.message || "Unable to connect to the server."
+      );
     } finally {
       setLoading(false);
     }
@@ -151,6 +165,21 @@ function Employees() {
     if (isGuest || !canManageEmployees) return;
 
     const { name, value } = e.target;
+
+    // SALARY: ALLOW NUMBERS ONLY
+
+    if (name === "salary") {
+      if (value !== "" && !/^\d+$/.test(value)) {
+        return;
+      }
+
+      setForm((previousForm) => ({
+        ...previousForm,
+        salary: value,
+      }));
+
+      return;
+    }
 
     setForm((previousForm) => ({
       ...previousForm,
@@ -185,7 +214,10 @@ function Employees() {
 
     setShowForm(false);
     setEditingId(null);
-    setForm(emptyForm);
+    setForm({
+      ...emptyForm,
+      department: isManager ? department : "",
+    });
     setError("");
   };
 
@@ -202,25 +234,41 @@ function Employees() {
       !form.name.trim() ||
       !form.email.trim() ||
       !form.role.trim() ||
-      !form.department.trim() ||
+      !(isManager ? department : form.department).trim() ||
       !form.salary
     ) {
       setError("Please fill in all required fields.");
       return;
     }
 
+    const salaryAmount = Number(form.salary);
+
     if (
-      Number(form.salary) < 1 ||
-      !Number.isFinite(Number(form.salary))
+      !/^\d+$/.test(form.salary) ||
+      salaryAmount < 1 ||
+      !Number.isSafeInteger(salaryAmount)
     ) {
       setError("Please enter a valid salary.");
+      return;
+    }
+
+    if (
+      !editingId &&
+      form.accountRole === "Manager" &&
+      form.password.length < 8
+    ) {
+      setError(
+        "Manager password must contain at least 8 characters."
+      );
       return;
     }
 
     const token = localStorage.getItem("peoprism_token");
 
     if (!token) {
-      setError("Your session has expired. Please login again.");
+      setError(
+        "Your session has expired. Please login again."
+      );
       return;
     }
 
@@ -229,14 +277,64 @@ function Employees() {
       lastName: nameParts.slice(1).join(" "),
       email: form.email.trim(),
       designation: form.role.trim(),
-      department: isManager ? department : form.department.trim(),
-      salary: Number(form.salary),
+      department: isManager
+        ? department
+        : form.department.trim(),
+      salary: salaryAmount,
       employmentStatus: form.status,
     };
 
     try {
       setSaving(true);
       setError("");
+
+      // CREATE MANAGER ACCOUNT + EMPLOYEE RECORD
+
+      if (!editingId && form.accountRole === "Manager") {
+        const response = await fetch(
+          `${API_BASE_URL}/auth/create-manager`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              name: form.name.trim(),
+              email: form.email.trim(),
+              password: form.password,
+              department: employeeData.department,
+              designation: employeeData.designation,
+              salary: employeeData.salary,
+              employmentStatus:
+                employeeData.employmentStatus,
+            }),
+          }
+        );
+
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            data.message ||
+              "Unable to create Manager account."
+          );
+        }
+
+        await loadEmployees();
+
+        setShowForm(false);
+        setEditingId(null);
+        setForm({
+          ...emptyForm,
+          department: isManager ? department : "",
+        });
+        setError("");
+
+        return;
+      }
+
+      // NORMAL EMPLOYEE CREATE / UPDATE
 
       const url = editingId
         ? `${API_URL}/${editingId}`
@@ -254,17 +352,24 @@ function Employees() {
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        throw new Error(data.message || "Unable to save employee.");
+        throw new Error(
+          data.message || "Unable to save employee."
+        );
       }
 
       await loadEmployees();
 
       setShowForm(false);
       setEditingId(null);
-      setForm(emptyForm);
+      setForm({
+        ...emptyForm,
+        department: isManager ? department : "",
+      });
       setError("");
     } catch (err) {
-      setError(err.message || "Something went wrong while saving.");
+      setError(
+        err.message || "Something went wrong while saving."
+      );
     } finally {
       setSaving(false);
     }
@@ -280,8 +385,14 @@ function Employees() {
       email: employee.email || "",
       role: employee.designation || "",
       department: employee.department || "",
-      salary: String(employee.salary || ""),
+      salary:
+        employee.salary !== undefined &&
+        employee.salary !== null
+          ? String(employee.salary)
+          : "",
       status: employee.employmentStatus || "Active",
+      accountRole: "Employee",
+      password: "",
     });
 
     setEditingId(employee._id);
@@ -294,7 +405,11 @@ function Employees() {
   const handleDelete = async (id) => {
     if (isGuest || !canManageEmployees) return;
 
-    if (!window.confirm("Are you sure you want to delete this employee?")) {
+    if (
+      !window.confirm(
+        "Are you sure you want to delete this employee?"
+      )
+    ) {
       return;
     }
 
@@ -317,12 +432,16 @@ function Employees() {
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        throw new Error(data.message || "Unable to delete employee.");
+        throw new Error(
+          data.message || "Unable to delete employee."
+        );
       }
 
       await loadEmployees();
     } catch (err) {
-      setError(err.message || "Unable to delete employee.");
+      setError(
+        err.message || "Unable to delete employee."
+      );
     }
   };
 
@@ -344,9 +463,10 @@ function Employees() {
     ? "Manage employees in your assigned department."
     : "Manage your workforce and employee information.";
 
-  const tableTitle = isGuestEmployeePreview || isEmployee
-    ? "My Details"
-    : "All Employees";
+  const tableTitle =
+    isGuestEmployeePreview || isEmployee
+      ? "My Details"
+      : "All Employees";
 
   return (
     <div className="employees-page">
@@ -372,7 +492,12 @@ function Employees() {
           <div>
             <strong>Guest Demo Mode — Sample Data</strong>
 
-            <p style={{ margin: "4px 0 0", fontSize: "13px" }}>
+            <p
+              style={{
+                margin: "4px 0 0",
+                fontSize: "13px",
+              }}
+            >
               {isGuestEmployeePreview
                 ? "You are viewing a sample employee's personal record."
                 : "You are viewing sample employee records. Changes are available only to registered users."}
@@ -426,45 +551,47 @@ function Employees() {
             </button>
           )}
 
-          {isGuest && guestView === "management" && guestNotice && (
-            <div
-              role="alert"
-              style={{
-                width: "100%",
-                boxSizing: "border-box",
-                display: "flex",
-                alignItems: "flex-start",
-                gap: "10px",
-                padding: "12px 14px",
-                borderRadius: "10px",
-                background: "#E0F5F1",
-                border: "1px solid #A8DDD2",
-                color: "#075E63",
-                fontSize: "13px",
-                lineHeight: "1.5",
-              }}
-            >
-              <Info size={18} />
-
-              <span>
-                This feature is available for registered users only.
-              </span>
-
-              <button
-                type="button"
-                onClick={() => setGuestNotice(false)}
+          {isGuest &&
+            guestView === "management" &&
+            guestNotice && (
+              <div
+                role="alert"
                 style={{
-                  border: "none",
-                  background: "transparent",
+                  width: "100%",
+                  boxSizing: "border-box",
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: "10px",
+                  padding: "12px 14px",
+                  borderRadius: "10px",
+                  background: "#E0F5F1",
+                  border: "1px solid #A8DDD2",
                   color: "#075E63",
-                  cursor: "pointer",
-                  padding: 0,
+                  fontSize: "13px",
+                  lineHeight: "1.5",
                 }}
               >
-                <X size={17} />
-              </button>
-            </div>
-          )}
+                <Info size={18} />
+
+                <span>
+                  This feature is available for registered users only.
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => setGuestNotice(false)}
+                  style={{
+                    border: "none",
+                    background: "transparent",
+                    color: "#075E63",
+                    cursor: "pointer",
+                    padding: 0,
+                  }}
+                >
+                  <X size={17} />
+                </button>
+              </div>
+            )}
         </div>
       </div>
 
@@ -544,6 +671,7 @@ function Employees() {
               <thead>
                 <tr>
                   <th>EMPLOYEE</th>
+                  <th>EMPLOYEE ID</th>
                   <th>ROLE</th>
                   <th>DEPARTMENT</th>
                   <th>SALARY</th>
@@ -560,7 +688,7 @@ function Employees() {
                   <tr>
                     <td
                       colSpan={
-                        canManageEmployees && !isGuest ? 6 : 5
+                        canManageEmployees && !isGuest ? 7 : 6
                       }
                       className="no-employees"
                     >
@@ -569,7 +697,9 @@ function Employees() {
                   </tr>
                 ) : filteredEmployees.length > 0 ? (
                   filteredEmployees.map((employee) => (
-                    <tr key={employee._id || employee.email}>
+                    <tr
+                      key={employee._id || employee.email}
+                    >
                       <td>
                         <div className="employee-name">
                           <div className="employee-avatar">
@@ -579,19 +709,31 @@ function Employees() {
                           </div>
 
                           <div>
-                            <strong>{getEmployeeName(employee)}</strong>
+                            <strong>
+                              {getEmployeeName(employee)}
+                            </strong>
+
                             <span>{employee.email}</span>
                           </div>
                         </div>
                       </td>
 
-                      <td>{employee.designation || "—"}</td>
-
-                      <td>{employee.department || "—"}</td>
+                      <td>
+                        <span className="employee-id">
+                          {employee.employeeId || "Not Assigned"}
+                        </span>
+                      </td>
 
                       <td>
-                        ₹
-                        {Number(employee.salary || 0).toLocaleString("en-IN")}
+                        {employee.designation || "—"}
+                      </td>
+
+                      <td>
+                        {employee.department || "—"}
+                      </td>
+
+                      <td>
+                        ₹{formatSalary(employee.salary)}
                       </td>
 
                       <td>
@@ -612,7 +754,9 @@ function Employees() {
                             <button
                               type="button"
                               className="edit-btn"
-                              onClick={() => handleEdit(employee)}
+                              onClick={() =>
+                                handleEdit(employee)
+                              }
                               title="Edit employee"
                             >
                               <Pencil size={17} />
@@ -621,7 +765,9 @@ function Employees() {
                             <button
                               type="button"
                               className="delete-btn"
-                              onClick={() => handleDelete(employee._id)}
+                              onClick={() =>
+                                handleDelete(employee._id)
+                              }
                               title="Delete employee"
                             >
                               <Trash2 size={17} />
@@ -635,7 +781,7 @@ function Employees() {
                   <tr>
                     <td
                       colSpan={
-                        canManageEmployees && !isGuest ? 6 : 5
+                        canManageEmployees && !isGuest ? 7 : 6
                       }
                       className="no-employees"
                     >
@@ -658,7 +804,9 @@ function Employees() {
             <div className="modal-header">
               <div>
                 <h2>
-                  {editingId ? "Edit Employee" : "Add New Employee"}
+                  {editingId
+                    ? "Edit Employee"
+                    : "Add New Employee"}
                 </h2>
 
                 <p>Enter employee information below.</p>
@@ -713,6 +861,53 @@ function Employees() {
                 required
               />
 
+              {!editingId && (
+                <>
+                  <label>Account Role</label>
+
+                  <select
+                    name="accountRole"
+                    value={form.accountRole}
+                    onChange={handleChange}
+                  >
+                    <option value="Employee">
+                      Employee
+                    </option>
+
+                    <option value="Manager">
+                      Manager
+                    </option>
+                  </select>
+
+                  {form.accountRole === "Manager" && (
+                    <>
+                      <label>Manager Login Password</label>
+
+                      <input
+                        type="password"
+                        name="password"
+                        value={form.password}
+                        onChange={handleChange}
+                        placeholder="Minimum 8 characters"
+                        minLength="8"
+                        autoComplete="new-password"
+                        required
+                      />
+
+                      <p
+                        style={{
+                          fontSize: "12px",
+                          color: "#64748B",
+                          marginTop: "4px",
+                        }}
+                      >
+                        This password will be used by the Manager to log in.
+                      </p>
+                    </>
+                  )}
+                </>
+              )}
+
               <label>Job Role</label>
 
               <input
@@ -727,26 +922,40 @@ function Employees() {
 
               <input
                 name="department"
-                value={isManager ? department : form.department}
+                value={
+                  isManager ? department : form.department
+                }
                 onChange={handleChange}
                 placeholder="Enter department"
                 disabled={isManager}
                 required
               />
 
+              {/* UPDATED SALARY FIELD */}
+
               <label>Monthly Salary (₹)</label>
 
               <input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 name="salary"
                 value={form.salary}
                 onChange={handleChange}
-                onWheel={(e) => e.currentTarget.blur()}
-                min="1"
-                step="1"
-                placeholder="Enter salary"
+                placeholder="Enter monthly salary"
+                autoComplete="off"
                 required
               />
+
+              <p
+                style={{
+                  fontSize: "12px",
+                  color: "#64748B",
+                  marginTop: "4px",
+                  marginBottom: "12px",
+                }}
+              >
+                Enter salary in rupees. Only numbers are allowed.
+              </p>
 
               <label>Employment Status</label>
 
@@ -779,7 +988,9 @@ function Employees() {
                     color: "#FFFFFF",
                     border: "1px solid #075E63",
                     borderRadius: "10px",
-                    cursor: saving ? "not-allowed" : "pointer",
+                    cursor: saving
+                      ? "not-allowed"
+                      : "pointer",
                     opacity: saving ? 0.7 : 1,
                   }}
                 >

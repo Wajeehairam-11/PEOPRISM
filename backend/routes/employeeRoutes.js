@@ -6,11 +6,23 @@ import User from "../models/User.js";
 import Attendance from "../models/Attendance.js";
 import Leave from "../models/Leave.js";
 import Performance from "../models/Performance.js";
+import Department from "../models/Department.js";
+import Company from "../models/Company.js";
+
+import {
+  generateEmployeeId,
+  generateUniqueCompanyCode,
+} from "../utils/employeeIdGenerator.js";
+
 import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
 router.use(authMiddleware);
+
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
 
 const escapeRegex = (value) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -26,64 +38,38 @@ const getEmployeeName = (employee) =>
 const isValidEmail = (email) =>
   /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
-// Generate unique sequential Employee ID.
-const generateEmployeeId = async () => {
-  const existingEmployees = await Employee.find({
-    employeeId: /^EMP\d+$/i,
-  })
-    .select("employeeId")
-    .lean();
+const getCompanyId = (req) =>
+  req.companyId || req.user?.company;
 
-  let highestNumber = 0;
+const isCompanyOwner = (user) =>
+  user.role === "Admin" && Boolean(user.isCompanyOwner);
 
-  for (const employee of existingEmployees) {
-    const match = employee.employeeId.match(/^EMP(\d+)$/i);
-
-    if (match) {
-      highestNumber = Math.max(
-        highestNumber,
-        Number(match[1])
-      );
-    }
-  }
-
-  const counters = mongoose.connection.collection("counters");
-
-  await counters.updateOne(
-    { _id: "employeeId" },
-    {
-      $max: {
-        seq: highestNumber,
-      },
-    },
-    { upsert: true }
+const canManageEmployees = (user) =>
+  isCompanyOwner(user) ||
+  (
+    user.role === "Admin" &&
+    Boolean(user.permissions?.manageEmployees)
   );
 
-  const counter = await counters.findOneAndUpdate(
-    { _id: "employeeId" },
-    {
-      $inc: {
-        seq: 1,
-      },
-    },
-    {
-      upsert: true,
-      returnDocument: "after",
-    }
-  );
+const canAccessDepartment = (user, department) =>
+  user.role !== "Manager" ||
+  user.department?.trim().toLowerCase() ===
+    department?.trim().toLowerCase();
 
-  const sequence = counter?.seq;
+// --------------------------------------------------
+// ASSIGN MISSING EMPLOYEE IDS
+// --------------------------------------------------
 
-  if (!Number.isSafeInteger(sequence)) {
-    throw new Error("Unable to generate Employee ID.");
+const assignMissingEmployeeIds = async (
+  companyId,
+  companyCode
+) => {
+  if (!companyCode) {
+    throw new Error("Company code is missing.");
   }
 
-  return `EMP${String(sequence).padStart(3, "0")}`;
-};
-
-// Assign IDs to existing employees that do not have one.
-const assignMissingEmployeeIds = async () => {
   const employees = await Employee.find({
+    company: companyId,
     $or: [
       { employeeId: { $exists: false } },
       { employeeId: null },
@@ -94,11 +80,15 @@ const assignMissingEmployeeIds = async () => {
   let assigned = 0;
 
   for (const employee of employees) {
-    const employeeId = await generateEmployeeId();
+    const employeeId = await generateEmployeeId(
+      companyId,
+      companyCode
+    );
 
     const result = await Employee.updateOne(
       {
         _id: employee._id,
+        company: companyId,
         $or: [
           { employeeId: { $exists: false } },
           { employeeId: null },
@@ -120,14 +110,30 @@ const assignMissingEmployeeIds = async () => {
   return assigned;
 };
 
+// --------------------------------------------------
 // GET EMPLOYEES
+// Admin: All company employees
+// Manager: Assigned department
+// Employee: Company directory
+// --------------------------------------------------
+
 router.get("/", async (req, res) => {
   try {
     const user = req.user;
-    let filter = {};
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
+    const filter = {
+      company: companyId,
+    };
 
     if (user.role === "Admin") {
-      filter = {};
+      // Admin can view all employees in their company.
     } else if (user.role === "Manager") {
       if (!user.department) {
         return res.status(200).json([]);
@@ -135,7 +141,7 @@ router.get("/", async (req, res) => {
 
       filter.department = exactMatch(user.department);
     } else if (user.role === "Employee") {
-      filter.email = user.email;
+      // Employees can view their company directory.
     } else {
       return res.status(403).json({
         message: "Access denied.",
@@ -143,7 +149,32 @@ router.get("/", async (req, res) => {
     }
 
     const employees = await Employee.find(filter)
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
+
+    if (user.role === "Employee") {
+      const safeEmployees = employees.map((employee) => {
+        const isSelf =
+          employee.user?.toString() === user._id.toString() ||
+          employee.email?.toLowerCase() ===
+            user.email?.toLowerCase();
+
+        if (isSelf) {
+          return employee;
+        }
+
+        const {
+          salary,
+          email,
+          phone,
+          ...publicEmployeeDetails
+        } = employee;
+
+        return publicEmployeeDetails;
+      });
+
+      return res.status(200).json(safeEmployees);
+    }
 
     return res.status(200).json(employees);
   } catch (error) {
@@ -155,16 +186,38 @@ router.get("/", async (req, res) => {
   }
 });
 
-// ASSIGN MISSING EMPLOYEE IDs
+// --------------------------------------------------
+// ASSIGN MISSING EMPLOYEE IDS
+// --------------------------------------------------
+
 router.post("/assign-missing-ids", async (req, res) => {
   try {
-    if (req.user.role !== "Admin") {
+    if (!canManageEmployees(req.user)) {
       return res.status(403).json({
-        message: "Only Admin can assign Employee IDs.",
+        message: "You do not have permission to assign Employee IDs.",
       });
     }
 
-    const assigned = await assignMissingEmployeeIds();
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
+    const company = await Company.findById(companyId);
+
+    if (!company) {
+      return res.status(404).json({
+        message: "Company not found.",
+      });
+    }
+
+    const assigned = await assignMissingEmployeeIds(
+      companyId,
+      company.companyCode
+    );
 
     return res.status(200).json({
       message: `${assigned} missing Employee ID(s) assigned successfully.`,
@@ -178,15 +231,226 @@ router.post("/assign-missing-ids", async (req, res) => {
     });
   }
 });
+// --------------------------------------------------
+// MIGRATE COMPANY CODE AND EXISTING EMPLOYEE IDS
+// Admin / Company Owner only
+// --------------------------------------------------
 
+router.post("/migrate-company-employee-ids", async (req, res) => {
+  let session;
+
+  try {
+    if (!canManageEmployees(req.user)) {
+      return res.status(403).json({
+        message:
+          "Only the Company Owner or an authorized Admin can migrate Employee IDs.",
+      });
+    }
+
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
+    const company = await Company.findById(companyId);
+
+    if (!company) {
+      return res.status(404).json({
+        message: "Company not found.",
+      });
+    }
+
+    const newCompanyCode = await generateUniqueCompanyCode(
+      company.companyName,
+      company._id
+    );
+
+    const employees = await Employee.find({
+      company: companyId,
+    })
+      .select("_id employeeId")
+      .sort({ createdAt: 1, _id: 1 })
+      .lean();
+
+    const usedNumbers = new Set();
+    const assignments = [];
+    let nextNumber = 1;
+
+    for (const employee of employees) {
+      const match = String(employee.employeeId || "")
+        .match(/EMP-?(\d+)$/i);
+
+      let number = match ? Number(match[1]) : 0;
+
+      if (
+        !Number.isSafeInteger(number) ||
+        number < 1 ||
+        usedNumbers.has(number)
+      ) {
+        while (usedNumbers.has(nextNumber)) {
+          nextNumber++;
+        }
+
+        number = nextNumber++;
+      }
+
+      usedNumbers.add(number);
+
+      const newEmployeeId =
+        `${newCompanyCode}-EMP-${String(number).padStart(3, "0")}`;
+
+      const collision = await Employee.findOne({
+        employeeId: newEmployeeId,
+        company: { $ne: companyId },
+      })
+        .select("_id")
+        .lean();
+
+      if (collision) {
+        throw new Error(
+          `Employee ID ${newEmployeeId} is already used by another company.`
+        );
+      }
+
+      assignments.push({
+        _id: employee._id,
+        oldEmployeeId: employee.employeeId || "",
+        newEmployeeId,
+        number,
+      });
+    }
+
+    session = await mongoose.startSession();
+
+    await session.withTransaction(async () => {
+      // Use temporary IDs first to avoid unique-index conflicts
+      // when existing IDs are being renamed.
+      for (let i = 0; i < assignments.length; i++) {
+        await Employee.updateOne(
+          {
+            _id: assignments[i]._id,
+            company: companyId,
+          },
+          {
+            $set: {
+              employeeId: `MIGRATING-${companyId}-${i}-${new mongoose.Types.ObjectId()}`,
+            },
+          },
+          { session }
+        );
+      }
+
+      await Company.updateOne(
+        { _id: companyId },
+        {
+          $set: {
+            companyCode: newCompanyCode,
+          },
+        },
+        { session }
+      );
+
+      for (const item of assignments) {
+        await Employee.updateOne(
+          {
+            _id: item._id,
+            company: companyId,
+          },
+          {
+            $set: {
+              employeeId: item.newEmployeeId,
+            },
+          },
+          { session }
+        );
+      }
+
+      const highestNumber = assignments.reduce(
+        (highest, item) => Math.max(highest, item.number),
+        0
+      );
+
+      await mongoose.connection.collection("counters").updateOne(
+        {
+          _id: `employeeId:${companyId.toString()}`,
+        },
+        {
+          $max: {
+            seq: highestNumber,
+          },
+        },
+        {
+          upsert: true,
+          session,
+        }
+      );
+    });
+
+    return res.status(200).json({
+      message: "Company code and Employee IDs migrated successfully.",
+      companyCode: newCompanyCode,
+      migrated: assignments.length,
+      employees: assignments.map((item) => ({
+        oldEmployeeId: item.oldEmployeeId,
+        newEmployeeId: item.newEmployeeId,
+      })),
+    });
+  } catch (error) {
+    console.error("Employee ID migration error:", error);
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message:
+          "A duplicate Employee ID or Company Code was detected. Migration was not completed.",
+      });
+    }
+
+    return res.status(500).json({
+      message: error.message || "Unable to migrate Employee IDs.",
+    });
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
+  }
+});
+
+// --------------------------------------------------
 // ADD EMPLOYEE
+// --------------------------------------------------
+
 router.post("/", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (!["Admin", "Manager"].includes(user.role)) {
       return res.status(403).json({
         message: "Employees cannot add other employees.",
+      });
+    }
+
+    if (
+      user.role === "Admin" &&
+      !canManageEmployees(user)
+    ) {
+      return res.status(403).json({
+        message: "You do not have permission to add employees.",
+      });
+    }
+
+    if (user.role === "Manager" && !user.department) {
+      return res.status(403).json({
+        message: "No department assigned to this manager.",
       });
     }
 
@@ -226,14 +490,21 @@ router.post("/", async (req, res) => {
       });
     }
 
-    if (
-      user.role === "Manager" &&
-      normalizedDepartment.toLowerCase() !==
-        user.department?.trim().toLowerCase()
-    ) {
+    if (!canAccessDepartment(user, normalizedDepartment)) {
       return res.status(403).json({
         message:
           "You can add employees only to your assigned department.",
+      });
+    }
+
+    const existingDepartment = await Department.findOne({
+      company: companyId,
+      name: exactMatch(normalizedDepartment),
+    });
+
+    if (!existingDepartment) {
+      return res.status(404).json({
+        message: "Please select an existing department.",
       });
     }
 
@@ -266,15 +537,34 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const employeeId = await generateEmployeeId();
+    const company = await Company.findById(companyId);
+
+    if (!company) {
+      return res.status(404).json({
+        message: "Company not found.",
+      });
+    }
+
+    if (!company.companyCode) {
+      return res.status(400).json({
+        message:
+          "Company code is not configured. Please complete company ID migration first.",
+      });
+    }
+
+    const employeeId = await generateEmployeeId(
+      companyId,
+      company.companyCode
+    );
 
     const employee = await Employee.create({
       employeeId,
+      company: companyId,
       firstName: firstName.trim(),
       lastName: lastName?.trim() || "",
       email: normalizedEmail,
       phone: phone?.trim() || "",
-      department: normalizedDepartment,
+      department: existingDepartment.name,
       designation: designation.trim(),
       joiningDate,
       employmentStatus: status,
@@ -286,31 +576,76 @@ router.post("/", async (req, res) => {
   } catch (error) {
     console.error("Add employee error:", error);
 
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "Employee ID or email already exists.",
+      });
+    }
+
     return res.status(400).json({
       message: error.message || "Unable to add employee.",
     });
   }
 });
-
+// --------------------------------------------------
 // UPDATE EMPLOYEE
+// --------------------------------------------------
+
 router.put("/:id", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+    const employeeId = req.params.id;
 
-    if (!["Admin", "Manager"].includes(user.role)) {
+    if (!companyId) {
       return res.status(403).json({
-        message: "You are not allowed to update employee details.",
+        message: "Your account is not linked to a company.",
       });
     }
 
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    if (!mongoose.Types.ObjectId.isValid(employeeId)) {
       return res.status(400).json({
         message: "Invalid employee ID.",
       });
     }
 
+    if (!["Admin", "Manager"].includes(user.role)) {
+      return res.status(403).json({
+        message: "You do not have permission to update employees.",
+      });
+    }
+
+    if (
+      user.role === "Admin" &&
+      !canManageEmployees(user)
+    ) {
+      return res.status(403).json({
+        message: "You do not have permission to update employees.",
+      });
+    }
+
+    const employee = await Employee.findOne({
+      _id: employeeId,
+      company: companyId,
+    });
+
+    if (!employee) {
+      return res.status(404).json({
+        message: "Employee not found.",
+      });
+    }
+
+    if (
+      user.role === "Manager" &&
+      !canAccessDepartment(user, employee.department)
+    ) {
+      return res.status(403).json({
+        message:
+          "You can update employees only in your assigned department.",
+      });
+    }
+
     const allowedFields = [
-      "employeeId",
       "firstName",
       "lastName",
       "email",
@@ -322,271 +657,334 @@ router.put("/:id", async (req, res) => {
       "salary",
     ];
 
-    const safeUpdate = {};
+    const updates = {};
 
     for (const field of allowedFields) {
       if (Object.prototype.hasOwnProperty.call(req.body, field)) {
-        safeUpdate[field] = req.body[field];
+        updates[field] = req.body[field];
       }
     }
 
-    if (Object.keys(safeUpdate).length === 0) {
+    if (Object.keys(updates).length === 0) {
       return res.status(400).json({
-        message: "No valid employee details provided.",
+        message: "No valid fields provided for update.",
       });
     }
 
-    const filter = { _id: req.params.id };
-
-    if (user.role === "Manager") {
-      if (!user.department) {
-        return res.status(403).json({
-          message: "No department assigned to this manager.",
-        });
-      }
-
-      filter.department = exactMatch(user.department);
-    }
-
-    const employee = await Employee.findOne(filter);
-
-    if (!employee) {
-      return res.status(404).json({
-        message: "Employee not found or access denied.",
-      });
-    }
-
-    if (safeUpdate.firstName !== undefined) {
+    if (updates.firstName !== undefined) {
       if (
-        typeof safeUpdate.firstName !== "string" ||
-        !safeUpdate.firstName.trim()
+        typeof updates.firstName !== "string" ||
+        !updates.firstName.trim()
       ) {
         return res.status(400).json({
-          message: "First name cannot be empty.",
+          message: "First name is required.",
         });
       }
 
-      safeUpdate.firstName = safeUpdate.firstName.trim();
+      updates.firstName = updates.firstName.trim();
     }
 
-    if (safeUpdate.lastName !== undefined) {
-      safeUpdate.lastName = safeUpdate.lastName?.trim() || "";
+    if (updates.lastName !== undefined) {
+      if (typeof updates.lastName !== "string") {
+        return res.status(400).json({
+          message: "Invalid last name.",
+        });
+      }
+
+      updates.lastName = updates.lastName.trim();
     }
 
-    if (safeUpdate.email !== undefined) {
-      if (
-        typeof safeUpdate.email !== "string" ||
-        !isValidEmail(safeUpdate.email.trim().toLowerCase())
-      ) {
+    if (updates.email !== undefined) {
+      if (typeof updates.email !== "string") {
+        return res.status(400).json({
+          message: "Invalid email address.",
+        });
+      }
+
+      updates.email = updates.email.trim().toLowerCase();
+
+      if (!isValidEmail(updates.email)) {
         return res.status(400).json({
           message: "Please provide a valid email address.",
         });
       }
 
-      safeUpdate.email = safeUpdate.email.trim().toLowerCase();
+      const existingEmployee = await Employee.findOne({
+        email: updates.email,
+        _id: { $ne: employee._id },
+      });
 
-      if (safeUpdate.email !== employee.email) {
-        const duplicateEmployee = await Employee.findOne({
-          email: safeUpdate.email,
-          _id: { $ne: employee._id },
+      if (existingEmployee) {
+        return res.status(409).json({
+          message: "This email is already used by another employee.",
         });
+      }
 
-        const duplicateUser = await User.findOne({
-          email: safeUpdate.email,
-          _id: { $ne: employee.user || null },
+      const existingUser = await User.findOne({
+        email: updates.email,
+        ...(employee.user
+          ? { _id: { $ne: employee.user } }
+          : {}),
+      });
+
+      if (existingUser) {
+        return res.status(409).json({
+          message: "This email is already linked to another account.",
         });
-
-        if (duplicateEmployee || duplicateUser) {
-          return res.status(409).json({
-            message: "This email address is already in use.",
-          });
-        }
       }
     }
 
-    if (safeUpdate.department !== undefined) {
-      if (
-        typeof safeUpdate.department !== "string" ||
-        !safeUpdate.department.trim()
-      ) {
+    if (updates.phone !== undefined) {
+      if (typeof updates.phone !== "string") {
         return res.status(400).json({
-          message: "Department cannot be empty.",
+          message: "Invalid phone number.",
         });
       }
 
-      safeUpdate.department = safeUpdate.department.trim();
+      updates.phone = updates.phone.trim();
+    }
 
+    if (updates.department !== undefined) {
       if (
-        user.role === "Manager" &&
-        safeUpdate.department.toLowerCase() !==
-          user.department.toLowerCase()
+        typeof updates.department !== "string" ||
+        !updates.department.trim()
       ) {
+        return res.status(400).json({
+          message: "Department is required.",
+        });
+      }
+
+      updates.department = updates.department.trim();
+
+      if (!canAccessDepartment(user, updates.department)) {
         return res.status(403).json({
-          message: "You cannot move employees to another department.",
+          message:
+            "You can assign employees only to your department.",
         });
       }
+
+      const departmentExists = await Department.findOne({
+        company: companyId,
+        name: exactMatch(updates.department),
+      });
+
+      if (!departmentExists) {
+        return res.status(404).json({
+          message: "Selected department does not exist.",
+        });
+      }
+
+      updates.department = departmentExists.name;
     }
 
-    if (safeUpdate.designation !== undefined) {
+    if (updates.designation !== undefined) {
       if (
-        typeof safeUpdate.designation !== "string" ||
-        !safeUpdate.designation.trim()
+        typeof updates.designation !== "string" ||
+        !updates.designation.trim()
       ) {
         return res.status(400).json({
-          message: "Designation cannot be empty.",
+          message: "Designation is required.",
         });
       }
 
-      safeUpdate.designation = safeUpdate.designation.trim();
+      updates.designation = updates.designation.trim();
     }
 
-    if (safeUpdate.employmentStatus !== undefined) {
+    if (updates.salary !== undefined) {
+      const numericSalary = Number(updates.salary);
+
       if (
-        !["Active", "Inactive", "On Leave"].includes(
-          safeUpdate.employmentStatus
-        )
+        updates.salary === "" ||
+        updates.salary === null ||
+        !Number.isFinite(numericSalary) ||
+        numericSalary < 0
       ) {
+        return res.status(400).json({
+          message: "Please provide a valid salary.",
+        });
+      }
+
+      updates.salary = numericSalary;
+    }
+
+    if (updates.employmentStatus !== undefined) {
+      const validStatuses = ["Active", "Inactive", "On Leave"];
+
+      if (!validStatuses.includes(updates.employmentStatus)) {
         return res.status(400).json({
           message: "Invalid employment status.",
         });
       }
     }
 
-    if (safeUpdate.salary !== undefined) {
-      safeUpdate.salary = Number(safeUpdate.salary);
+    if (updates.joiningDate !== undefined) {
+      const date = new Date(updates.joiningDate);
 
-      if (
-        !Number.isFinite(safeUpdate.salary) ||
-        safeUpdate.salary < 0
-      ) {
+      if (Number.isNaN(date.getTime())) {
         return res.status(400).json({
-          message: "Please provide a valid salary.",
+          message: "Invalid joining date.",
         });
       }
+
+      updates.joiningDate = date;
     }
 
-    if (safeUpdate.employeeId !== undefined) {
-      safeUpdate.employeeId = safeUpdate.employeeId?.trim() || "";
-    }
-
-    if (safeUpdate.phone !== undefined) {
-      safeUpdate.phone = safeUpdate.phone?.trim() || "";
-    }
-
-    Object.assign(employee, safeUpdate);
+    Object.assign(employee, updates);
 
     await employee.save();
 
-    // Synchronize the linked Employee login account.
+    // Synchronize linked user account details.
     if (employee.user) {
-      const linkedUser = await User.findById(employee.user);
+      const userUpdates = {};
 
-      if (linkedUser && linkedUser.role === "Employee") {
-        linkedUser.name = getEmployeeName(employee);
-        linkedUser.email = employee.email;
-        linkedUser.department = employee.department;
+      if (updates.firstName !== undefined) {
+        userUpdates.firstName = updates.firstName;
+      }
 
-        await linkedUser.save();
+      if (updates.lastName !== undefined) {
+        userUpdates.lastName = updates.lastName;
+      }
+
+      if (updates.email !== undefined) {
+        userUpdates.email = updates.email;
+      }
+
+      if (updates.department !== undefined) {
+        userUpdates.department = updates.department;
+      }
+
+      if (Object.keys(userUpdates).length > 0) {
+        await User.updateOne(
+          {
+            _id: employee.user,
+            company: companyId,
+          },
+          {
+            $set: userUpdates,
+          }
+        );
       }
     }
 
-    return res.status(200).json(employee);
+    return res.status(200).json({
+      message: "Employee updated successfully.",
+      employee,
+    });
   } catch (error) {
     console.error("Update employee error:", error);
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "Email address already exists.",
+      });
+    }
 
     return res.status(400).json({
       message: error.message || "Unable to update employee.",
     });
   }
 });
-
+// --------------------------------------------------
 // DELETE EMPLOYEE
+// --------------------------------------------------
+
 router.delete("/:id", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+    const employeeId = req.params.id;
 
-    if (!["Admin", "Manager"].includes(user.role)) {
+    if (!companyId) {
       return res.status(403).json({
-        message: "You are not allowed to delete employees.",
+        message: "Your account is not linked to a company.",
       });
     }
 
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    if (!mongoose.Types.ObjectId.isValid(employeeId)) {
       return res.status(400).json({
         message: "Invalid employee ID.",
       });
     }
 
-    const filter = { _id: req.params.id };
-
-    if (user.role === "Manager") {
-      if (!user.department) {
-        return res.status(403).json({
-          message: "No department assigned to this manager.",
-        });
-      }
-
-      filter.department = exactMatch(user.department);
+    if (!["Admin", "Manager"].includes(user.role)) {
+      return res.status(403).json({
+        message: "You do not have permission to delete employees.",
+      });
     }
 
-    const employee = await Employee.findOne(filter);
+    if (
+      user.role === "Admin" &&
+      !canManageEmployees(user)
+    ) {
+      return res.status(403).json({
+        message: "You do not have permission to delete employees.",
+      });
+    }
+
+    const employee = await Employee.findOne({
+      _id: employeeId,
+      company: companyId,
+    });
 
     if (!employee) {
       return res.status(404).json({
-        message: "Employee not found or access denied.",
+        message: "Employee not found.",
       });
     }
 
-    const employeeName = getEmployeeName(employee);
+    if (
+      user.role === "Manager" &&
+      !canAccessDepartment(user, employee.department)
+    ) {
+      return res.status(403).json({
+        message:
+          "You can delete employees only from your assigned department.",
+      });
+    }
 
-    // Preserve historical records instead of orphaning them.
-    const [attendanceCount, leaveCount, performanceCount] =
+    // Do not delete employees with historical records.
+    const [attendanceExists, leaveExists, performanceExists] =
       await Promise.all([
-        Attendance.countDocuments({
-          $or: [
-            { employee: employee._id },
-            {
-              employeeName: employeeName,
-              department: exactMatch(employee.department),
-              employee: { $in: [null] },
-            },
-          ],
-        }),
-        Leave.countDocuments({
-          $or: [
-            { employee: employee._id },
-            {
-              name: employeeName,
-              department: exactMatch(employee.department),
-              employee: { $in: [null] },
-            },
-          ],
-        }),
-        Performance.countDocuments({
+        Attendance.exists({
           employee: employee._id,
+          company: companyId,
+        }),
+
+        Leave.exists({
+          employee: employee._id,
+          company: companyId,
+        }),
+
+        Performance.exists({
+          employee: employee._id,
+          company: companyId,
         }),
       ]);
 
-    const historyCount =
-      attendanceCount + leaveCount + performanceCount;
-
-    if (historyCount > 0) {
+    if (
+      attendanceExists ||
+      leaveExists ||
+      performanceExists
+    ) {
       return res.status(409).json({
         message:
-          "This employee has historical records. Change their employment status to Inactive instead of deleting them.",
-        history: {
-          attendance: attendanceCount,
-          leaves: leaveCount,
-          performance: performanceCount,
-        },
+          "This employee has attendance, leave, or performance history and cannot be deleted. You can mark the employee as Inactive instead.",
       });
     }
 
+    // Preserve the login account but unlink it from the employee.
     if (employee.user) {
-      await User.deleteOne({
-        _id: employee.user,
-        role: "Employee",
-      });
+      await User.updateOne(
+        {
+          _id: employee.user,
+          company: companyId,
+        },
+        {
+          $unset: {
+            employee: "",
+          },
+        }
+      );
     }
 
     await employee.deleteOne();
@@ -598,9 +996,13 @@ router.delete("/:id", async (req, res) => {
     console.error("Delete employee error:", error);
 
     return res.status(500).json({
-      message: "Unable to delete employee.",
+      message: error.message || "Unable to delete employee.",
     });
   }
 });
+
+// --------------------------------------------------
+// EXPORT ROUTER
+// --------------------------------------------------
 
 export default router;

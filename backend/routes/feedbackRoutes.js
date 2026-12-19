@@ -2,6 +2,9 @@ import express from "express";
 
 import Feedback from "../models/Feedback.js";
 import User from "../models/User.js";
+import Company from "../models/Company.js";
+import OrganizationSettings from "../models/OrganizationSettings.js";
+
 import authMiddleware from "../middleware/authMiddleware.js";
 import sendFeedbackEmail from "../config/mailer.js";
 
@@ -9,12 +12,17 @@ const router = express.Router();
 
 router.use(authMiddleware);
 
+const getCompanyId = (req) =>
+  req.companyId || req.user?.company;
+
+// --------------------------------------------------
 // SUBMIT FEEDBACK
+// --------------------------------------------------
+
 router.post("/", async (req, res) => {
   try {
     const { subject, category, message } = req.body;
 
-    // Validate input types
     if (
       typeof subject !== "string" ||
       typeof category !== "string" ||
@@ -29,14 +37,12 @@ router.post("/", async (req, res) => {
     const cleanCategory = category.trim();
     const cleanMessage = message.trim();
 
-    // Required fields
     if (!cleanSubject || !cleanCategory || !cleanMessage) {
       return res.status(400).json({
         message: "Please fill in all required fields.",
       });
     }
 
-    // Character limits
     if (
       cleanSubject.length > 120 ||
       cleanCategory.length > 60 ||
@@ -49,7 +55,8 @@ router.post("/", async (req, res) => {
 
     if (cleanMessage.length < 10) {
       return res.status(400).json({
-        message: "Feedback message must contain at least 10 characters.",
+        message:
+          "Feedback message must contain at least 10 characters.",
       });
     }
 
@@ -61,8 +68,25 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // Save feedback in MongoDB first
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
+    const company = await Company.findById(companyId);
+
+    if (!company) {
+      return res.status(404).json({
+        message: "Company not found.",
+      });
+    }
+
+    // Save feedback first.
     const newFeedback = await Feedback.create({
+      company: companyId,
       user: user._id,
       name: user.name,
       email: user.email,
@@ -71,21 +95,40 @@ router.post("/", async (req, res) => {
       message: cleanMessage,
     });
 
-    // Send email notification separately
     let emailSent = false;
 
     try {
+      const organizationSettings =
+        await OrganizationSettings.findOne({
+          company: companyId,
+        });
+
+      const configuredRecipient =
+        organizationSettings?.feedbackEmail?.trim() ||
+        company.feedbackEmail?.trim() ||
+        process.env.FEEDBACK_EMAIL?.trim();
+
+      if (!configuredRecipient) {
+        throw new Error(
+          "No feedback notification recipient is configured."
+        );
+      }
+
       await sendFeedbackEmail({
         name: user.name,
         email: user.email,
         subject: cleanSubject,
         category: cleanCategory,
         message: cleanMessage,
+        recipient: configuredRecipient,
+        companyName: company.companyName,
       });
 
       emailSent = true;
 
-      console.log("Feedback notification email sent successfully.");
+      console.log(
+        `Feedback notification sent for company ${companyId}.`
+      );
     } catch (emailError) {
       console.error(
         "Feedback email failed:",

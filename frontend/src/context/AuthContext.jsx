@@ -46,13 +46,13 @@ export function AuthProvider({ children }) {
         setIsGuest(false);
         setGuestView(null);
       } catch (error) {
-  console.error("Session Restore Error:", error);
-  localStorage.removeItem("peoprism_token");
+        console.error("Session Restore Error:", error);
+        localStorage.removeItem("peoprism_token");
 
-  setUser(null);
-  setIsGuest(false);
-  setGuestView(null);
-} finally {
+        setUser(null);
+        setIsGuest(false);
+        setGuestView(null);
+      } finally {
         setLoading(false);
       }
     };
@@ -108,6 +108,48 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  // NEW COMPANY REGISTRATION
+  const registerCompany = async ({
+    companyName,
+    companyEmail,
+    companyPhone,
+    companyAddress,
+    name,
+    email,
+    password,
+  }) => {
+    const response = await fetch(`${API_URL}/register-company`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        companyName,
+        companyEmail,
+        companyPhone,
+        companyAddress,
+        name,
+        email,
+        password,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.message || "Company registration failed."
+      );
+    }
+
+    localStorage.setItem("peoprism_token", data.token);
+    setUser(data.user);
+    setIsGuest(false);
+    setGuestView(null);
+
+    return data;
+  };
+
   // CHECK FIRST ADMIN SETUP STATUS
   const checkAdminSetup = async () => {
     const response = await fetch(`${API_URL}/admin-setup-status`);
@@ -120,7 +162,7 @@ export function AuthProvider({ children }) {
     return data.available;
   };
 
-  // CREATE FIRST ADMIN
+  // CREATE FIRST ADMIN (LEGACY)
   const setupAdmin = async (name, email, password, setupSecret) => {
     const response = await fetch(`${API_URL}/setup-admin`, {
       method: "POST",
@@ -171,8 +213,53 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  // UPDATE MY PROFILE
+  const updateAccountProfile = async ({
+    name,
+    email,
+    phone,
+  }) => {
+    if (isGuest) {
+      throw new Error(
+        "Guest users cannot update profile details."
+      );
+    }
+
+    const token = localStorage.getItem("peoprism_token");
+
+    if (!token) {
+      throw new Error("Session expired. Please login again.");
+    }
+
+    const response = await fetch(`${API_URL}/profile`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        name,
+        email,
+        phone,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        data.message || "Unable to update profile."
+      );
+    }
+
+    // Update AuthContext immediately.
+    // Dashboard, Sidebar and other components get latest details.
+    setUser(data.user);
+
+    return data.user;
+  };
+
   // GUEST MODE
-  // Guest is a preview mode, not a real database role.
   const enterGuestMode = (view = "management") => {
     localStorage.removeItem("peoprism_token");
 
@@ -242,9 +329,11 @@ export function AuthProvider({ children }) {
 
         login,
         signup,
+        registerCompany,
         setupAdmin,
         checkAdminSetup,
         createManager,
+        updateAccountProfile,
         logout,
         enterGuestMode,
         switchGuestView,

@@ -4,49 +4,98 @@ import mongoose from "mongoose";
 import Department from "../models/Department.js";
 import Employee from "../models/Employee.js";
 import User from "../models/User.js";
+import Company from "../models/Company.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
 router.use(authMiddleware);
 
-// Helper: Escape special regex characters
 const escapeRegex = (value) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Helper: Case-insensitive exact department match
 const departmentMatch = (name) => ({
   $regex: `^${escapeRegex(name)}$`,
   $options: "i",
 });
 
+const isCompanyOwner = (user) =>
+  user.role === "Admin" && Boolean(user.isCompanyOwner);
+
+const canManageDepartments = (user) =>
+  isCompanyOwner(user) ||
+  (user.role === "Admin" &&
+    Boolean(user.permissions?.manageDepartments));
+
+const getCompanyId = (req) =>
+  req.companyId || req.user?.company;
+
+const generateDepartmentId = async (companyId) => {
+  const company = await Company.findById(companyId).select("companyCode");
+
+  if (!company) {
+    throw new Error("Company not found.");
+  }
+
+  const prefix = company.companyCode
+    ? company.companyCode.replace(/[^a-zA-Z0-9]/g, "").toUpperCase()
+    : `PEO${companyId.toString().slice(-6).toUpperCase()}`;
+
+  const counterId = `departmentId:${companyId.toString()}`;
+  const counters = mongoose.connection.collection("counters");
+
+  const result = await counters.findOneAndUpdate(
+    { _id: counterId },
+    { $inc: { seq: 1 } },
+    {
+      upsert: true,
+      returnDocument: "after",
+    }
+  );
+
+  const sequence = result?.seq;
+
+  if (!Number.isSafeInteger(sequence)) {
+    throw new Error("Unable to generate Department ID.");
+  }
+
+  return `${prefix}-DEPT${String(sequence).padStart(3, "0")}`;
+};
+
 // GET - Fetch departments according to role
 router.get("/", async (req, res) => {
   try {
-    const { userRole, userDepartment } = req;
+    const user = req.user;
+    const companyId = getCompanyId(req);
 
-    let departments;
-
-    if (userRole === "Admin") {
-      departments = await Department.find({}).sort({
-        createdAt: -1,
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
       });
+    }
+
+    const filter = { company: companyId };
+
+    if (user.role === "Admin") {
+      // Admin can view all departments in their company.
     } else if (
-      userRole === "Manager" ||
-      userRole === "Employee"
+      user.role === "Manager" ||
+      user.role === "Employee"
     ) {
-      if (!userDepartment) {
+      if (!user.department) {
         return res.status(200).json([]);
       }
 
-      departments = await Department.find({
-        name: departmentMatch(userDepartment),
-      });
+      filter.name = departmentMatch(user.department);
     } else {
       return res.status(403).json({
         message: "You are not authorized to view departments.",
       });
     }
+
+    const departments = await Department.find(filter).sort({
+      createdAt: -1,
+    });
 
     return res.status(200).json(departments);
   } catch (error) {
@@ -61,9 +110,18 @@ router.get("/", async (req, res) => {
 // POST - Admin only: Add department
 router.post("/", async (req, res) => {
   try {
-    if (req.userRole !== "Admin") {
+    const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!canManageDepartments(user)) {
       return res.status(403).json({
-        message: "Only Admin can add departments.",
+        message: "You do not have permission to add departments.",
+      });
+    }
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
       });
     }
 
@@ -89,6 +147,7 @@ router.post("/", async (req, res) => {
 
     if (
       !Number.isFinite(employeeCount) ||
+      !Number.isInteger(employeeCount) ||
       employeeCount < 0
     ) {
       return res.status(400).json({
@@ -97,16 +156,21 @@ router.post("/", async (req, res) => {
     }
 
     const existingDepartment = await Department.findOne({
+      company: companyId,
       name: departmentMatch(cleanName),
     });
 
     if (existingDepartment) {
       return res.status(409).json({
-        message: "This department already exists.",
+        message: "This department already exists in your company.",
       });
     }
 
+    const departmentId = await generateDepartmentId(companyId);
+
     const department = await Department.create({
+      company: companyId,
+      departmentId,
       name: cleanName,
       head:
         typeof head === "string" && head.trim()
@@ -121,6 +185,12 @@ router.post("/", async (req, res) => {
   } catch (error) {
     console.error("Create department error:", error);
 
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "Department name or ID already exists.",
+      });
+    }
+
     return res.status(400).json({
       message: error.message || "Unable to create department.",
     });
@@ -130,13 +200,21 @@ router.post("/", async (req, res) => {
 // PUT - Admin only: Update department
 router.put("/:id", async (req, res) => {
   try {
-    if (req.userRole !== "Admin") {
+    const user = req.user;
+    const companyId = getCompanyId(req);
+    const { id } = req.params;
+
+    if (!canManageDepartments(user)) {
       return res.status(403).json({
-        message: "Only Admin can update departments.",
+        message: "You do not have permission to update departments.",
       });
     }
 
-    const { id } = req.params;
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
@@ -144,7 +222,10 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    const existingDepartment = await Department.findById(id);
+    const existingDepartment = await Department.findOne({
+      _id: id,
+      company: companyId,
+    });
 
     if (!existingDepartment) {
       return res.status(404).json({
@@ -153,7 +234,6 @@ router.put("/:id", async (req, res) => {
     }
 
     const { name, head, employees, description } = req.body;
-
     const updateData = {};
 
     if (name !== undefined) {
@@ -181,6 +261,7 @@ router.put("/:id", async (req, res) => {
 
       if (
         !Number.isFinite(employeeCount) ||
+        !Number.isInteger(employeeCount) ||
         employeeCount < 0
       ) {
         return res.status(400).json({
@@ -204,13 +285,13 @@ router.put("/:id", async (req, res) => {
       updateData.description = description.trim();
     }
 
-    // Check duplicate department name
     if (
       updateData.name &&
       updateData.name.toLowerCase() !==
         existingDepartment.name.toLowerCase()
     ) {
       const duplicate = await Department.findOne({
+        company: companyId,
         _id: { $ne: id },
         name: departmentMatch(updateData.name),
       });
@@ -224,30 +305,47 @@ router.put("/:id", async (req, res) => {
 
     const oldName = existingDepartment.name;
 
-    // Update department details
     Object.assign(existingDepartment, updateData);
 
     const department = await existingDepartment.save();
 
-    // Keep linked employee and user records synchronized
+    // Synchronize only records belonging to this company.
     if (
       updateData.name &&
       oldName.toLowerCase() !== updateData.name.toLowerCase()
     ) {
-      await Employee.updateMany(
-        { department: departmentMatch(oldName) },
-        { $set: { department: updateData.name } }
-      );
+      await Promise.all([
+        Employee.updateMany(
+          {
+            company: companyId,
+            department: departmentMatch(oldName),
+          },
+          {
+            $set: { department: updateData.name },
+          }
+        ),
 
-      await User.updateMany(
-        { department: departmentMatch(oldName) },
-        { $set: { department: updateData.name } }
-      );
+        User.updateMany(
+          {
+            company: companyId,
+            department: departmentMatch(oldName),
+          },
+          {
+            $set: { department: updateData.name },
+          }
+        ),
+      ]);
     }
 
     return res.status(200).json(department);
   } catch (error) {
     console.error("Update department error:", error);
+
+    if (error.code === 11000) {
+      return res.status(409).json({
+        message: "Department name or ID already exists.",
+      });
+    }
 
     return res.status(400).json({
       message: error.message || "Unable to update department.",
@@ -258,13 +356,21 @@ router.put("/:id", async (req, res) => {
 // DELETE - Admin only: Delete department
 router.delete("/:id", async (req, res) => {
   try {
-    if (req.userRole !== "Admin") {
+    const user = req.user;
+    const companyId = getCompanyId(req);
+    const { id } = req.params;
+
+    if (!canManageDepartments(user)) {
       return res.status(403).json({
-        message: "Only Admin can delete departments.",
+        message: "You do not have permission to delete departments.",
       });
     }
 
-    const { id } = req.params;
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
@@ -272,7 +378,10 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    const department = await Department.findById(id);
+    const department = await Department.findOne({
+      _id: id,
+      company: companyId,
+    });
 
     if (!department) {
       return res.status(404).json({
@@ -280,16 +389,21 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    // Prevent deletion if employees are still assigned
-    const assignedEmployees = await Employee.countDocuments({
+    const departmentFilter = {
+      company: companyId,
       department: departmentMatch(department.name),
-    });
+    };
 
-    // Prevent deletion if managers are still assigned
-    const assignedManagers = await User.countDocuments({
-      role: "Manager",
-      department: departmentMatch(department.name),
-    });
+    const [assignedEmployees, assignedManagers] =
+      await Promise.all([
+        Employee.countDocuments(departmentFilter),
+
+        User.countDocuments({
+          company: companyId,
+          role: "Manager",
+          department: departmentMatch(department.name),
+        }),
+      ]);
 
     if (assignedEmployees > 0 || assignedManagers > 0) {
       return res.status(409).json({
@@ -300,7 +414,10 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    await Department.findByIdAndDelete(id);
+    await Department.deleteOne({
+      _id: id,
+      company: companyId,
+    });
 
     return res.status(200).json({
       message: "Department deleted successfully.",

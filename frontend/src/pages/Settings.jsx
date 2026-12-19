@@ -19,7 +19,12 @@ const API_BASE = (
 ).replace(/\/+$/, "");
 
 function Settings({ profile, setProfile }) {
-  const { user, isGuest, isAdmin } = useAuth();
+  const {
+    user,
+    isGuest,
+    isAdmin,
+    updateAccountProfile,
+  } = useAuth();
 
   const [activeTab, setActiveTab] = useState("profile");
   const [message, setMessage] = useState("");
@@ -54,25 +59,60 @@ function Settings({ profile, setProfile }) {
 
   const token = localStorage.getItem("peoprism_token");
 
+  // --------------------------------------------------
   // PROFILE INFORMATION
+  // --------------------------------------------------
+
+  const [profileForm, setProfileForm] = useState({
+    name: user?.name || profile?.name || "",
+    email: user?.email || profile?.email || "",
+    phone: user?.phone || profile?.phone || "",
+  });
+
+  useEffect(() => {
+    setProfileForm({
+      name: isGuest
+        ? profile?.name || "Guest User"
+        : user?.name || profile?.name || "",
+
+      email: isGuest
+        ? profile?.email || ""
+        : user?.email || profile?.email || "",
+
+      phone: isGuest
+        ? profile?.phone || ""
+        : user?.phone || profile?.phone || "",
+    });
+  }, [
+    user?.id,
+    user?.name,
+    user?.email,
+    user?.phone,
+    profile?.name,
+    profile?.email,
+    profile?.phone,
+    isGuest,
+  ]);
 
   const displayedProfile = {
-    name: isGuest
-      ? profile?.name || "Guest User"
-      : user?.name || profile?.name || "User",
+    name: profileForm.name || (isGuest ? "Guest User" : "User"),
 
-    email: isGuest
-      ? profile?.email || ""
-      : user?.email || profile?.email || "",
+    email: profileForm.email,
 
     role: isGuest
       ? profile?.role || "Guest"
-      : user?.role || profile?.role || "Employee",
+      : user?.role || "Employee",
 
-    phone: profile?.phone || "",
+    department: isGuest
+      ? profile?.department || "—"
+      : user?.department || "—",
+
+    phone: profileForm.phone,
   };
 
+  // --------------------------------------------------
   // LOAD ATTENDANCE POLICY
+  // --------------------------------------------------
 
   const fetchAttendancePolicy = useCallback(async () => {
     if (isGuest || !isAdmin) return;
@@ -107,8 +147,10 @@ function Settings({ profile, setProfile }) {
         officeStartTime: data.officeStartTime || "09:00",
         gracePeriodMinutes: data.gracePeriodMinutes ?? 10,
       });
+
     } catch (error) {
       setMessage(error.message);
+
     } finally {
       setPolicyLoading(false);
     }
@@ -120,14 +162,61 @@ function Settings({ profile, setProfile }) {
     }
   }, [activeTab, fetchAttendancePolicy]);
 
-  // RESET NOTIFICATIONS WHEN CHANGING TABS
+  // --------------------------------------------------
+  // LOAD NOTIFICATION PREFERENCES
+  // --------------------------------------------------
+
+  const fetchNotificationPreferences = useCallback(async () => {
+    if (isGuest || !token) return;
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/settings/notifications`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Unable to load notification preferences."
+        );
+      }
+
+      setNotifications({
+        email: data.preferences.email,
+        attendance: data.preferences.attendance,
+        leaves: data.preferences.leaves,
+        performance: data.preferences.performance,
+      });
+
+    } catch (error) {
+      console.error("Notification preferences error:", error);
+    }
+  }, [isGuest, token]);
+
+  useEffect(() => {
+    if (activeTab === "notifications") {
+      fetchNotificationPreferences();
+    }
+  }, [activeTab, fetchNotificationPreferences]);
+
+  // --------------------------------------------------
+  // RESET MESSAGES WHEN CHANGING TABS
+  // --------------------------------------------------
 
   useEffect(() => {
     setMessage("");
     setGuestNotice(false);
   }, [activeTab]);
 
+  // --------------------------------------------------
   // GUEST RESTRICTION
+  // --------------------------------------------------
 
   const showGuestRestriction = () => {
     setGuestNotice(true);
@@ -140,7 +229,9 @@ function Settings({ profile, setProfile }) {
     }
   };
 
+  // --------------------------------------------------
   // PROFILE UPDATE
+  // --------------------------------------------------
 
   const updateProfile = (e) => {
     if (isGuest) {
@@ -150,18 +241,68 @@ function Settings({ profile, setProfile }) {
 
     const { name, value } = e.target;
 
-    setProfile((prev) => ({
+    setProfileForm((prev) => ({
       ...prev,
       [name]: value,
     }));
   };
 
+  // --------------------------------------------------
+  // SAVE NOTIFICATION PREFERENCES
+  // --------------------------------------------------
+
+  const saveNotificationPreferences = async () => {
+    if (!token) {
+      setMessage("Session expired. Please login again.");
+      return;
+    }
+
+    try {
+      setSaving(true);
+
+      const response = await fetch(
+        `${API_BASE}/settings/notifications`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(notifications),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Unable to save notification preferences."
+        );
+      }
+
+      setNotifications(data.preferences);
+
+      setMessage("Notification preferences saved successfully!");
+
+    } catch (error) {
+      setMessage(error.message);
+
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // --------------------------------------------------
   // COMPANY UPDATE
+  // --------------------------------------------------
 
   const updateCompany = (e) => {
     if (isGuest || !isAdmin) {
-      if (isGuest) showGuestRestriction();
-      else setMessage("Only Admin can edit company information.");
+      if (isGuest) {
+        showGuestRestriction();
+      } else {
+        setMessage("Only Admin can edit company information.");
+      }
 
       return;
     }
@@ -174,7 +315,9 @@ function Settings({ profile, setProfile }) {
     }));
   };
 
+  // --------------------------------------------------
   // NOTIFICATION UPDATE
+  // --------------------------------------------------
 
   const toggleNotification = (key) => {
     if (isGuest) {
@@ -188,7 +331,9 @@ function Settings({ profile, setProfile }) {
     }));
   };
 
+  // --------------------------------------------------
   // SAVE ATTENDANCE POLICY
+  // --------------------------------------------------
 
   const saveAttendancePolicy = async () => {
     if (!isAdmin || isGuest) {
@@ -214,6 +359,7 @@ function Settings({ profile, setProfile }) {
           },
           body: JSON.stringify({
             officeStartTime: attendancePolicy.officeStartTime,
+
             gracePeriodMinutes: Number(
               attendancePolicy.gracePeriodMinutes
             ),
@@ -230,22 +376,22 @@ function Settings({ profile, setProfile }) {
       }
 
       setAttendancePolicy({
-        officeStartTime:
-          data.settings.officeStartTime,
-
-        gracePeriodMinutes:
-          data.settings.gracePeriodMinutes,
+        officeStartTime: data.settings.officeStartTime,
+        gracePeriodMinutes: data.settings.gracePeriodMinutes,
       });
 
       setMessage("Attendance policy saved successfully!");
+
     } catch (error) {
       setMessage(error.message);
+
     } finally {
       setSaving(false);
     }
   };
-
+    // --------------------------------------------------
   // MAIN SAVE HANDLER
+  // --------------------------------------------------
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -257,11 +403,13 @@ function Settings({ profile, setProfile }) {
 
     setMessage("");
 
+    // ATTENDANCE POLICY
     if (activeTab === "attendance-policy") {
       await saveAttendancePolicy();
       return;
     }
 
+    // SECURITY
     if (activeTab === "security") {
       if (
         !security.currentPassword ||
@@ -273,11 +421,15 @@ function Settings({ profile, setProfile }) {
       }
 
       if (security.newPassword.length < 8) {
-        setMessage("New password must contain at least 8 characters.");
+        setMessage(
+          "New password must contain at least 8 characters."
+        );
         return;
       }
 
-      if (security.newPassword !== security.confirmPassword) {
+      if (
+        security.newPassword !== security.confirmPassword
+      ) {
         setMessage(
           "New password and confirm password do not match."
         );
@@ -291,14 +443,81 @@ function Settings({ profile, setProfile }) {
       return;
     }
 
+    // PROFILE UPDATE
     if (activeTab === "profile") {
-      setMessage(
-        "Profile changes updated for this session. Permanent account profile saving is not available yet."
-      );
+      const normalizedName = profileForm.name.trim();
+
+      const normalizedEmail =
+        profileForm.email.trim().toLowerCase();
+
+      const normalizedPhone = profileForm.phone.trim();
+
+      if (
+        normalizedName.length < 2 ||
+        normalizedName.length > 100
+      ) {
+        setMessage("Name must contain 2–100 characters.");
+        return;
+      }
+
+      const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+      if (
+        normalizedEmail.length > 254 ||
+        !emailPattern.test(normalizedEmail)
+      ) {
+        setMessage("Please enter a valid email address.");
+        return;
+      }
+
+      if (normalizedPhone.length > 20) {
+        setMessage(
+          "Phone number must contain a maximum of 20 characters."
+        );
+        return;
+      }
+
+      try {
+        setSaving(true);
+
+        const updatedUser = await updateAccountProfile({
+          name: normalizedName,
+          email: normalizedEmail,
+          phone: normalizedPhone,
+        });
+
+        setProfileForm({
+          name: updatedUser.name || "",
+          email: updatedUser.email || "",
+          phone: updatedUser.phone || "",
+        });
+
+        if (typeof setProfile === "function") {
+          setProfile((prev) => ({
+            ...prev,
+            name: updatedUser.name || "",
+            email: updatedUser.email || "",
+            phone: updatedUser.phone || "",
+            role: updatedUser.role || "",
+            department: updatedUser.department || "",
+          }));
+        }
+
+        setMessage("Profile updated successfully!");
+
+      } catch (error) {
+        setMessage(
+          error.message || "Unable to update profile."
+        );
+
+      } finally {
+        setSaving(false);
+      }
 
       return;
     }
 
+    // COMPANY
     if (activeTab === "company") {
       if (!isAdmin) {
         setMessage("Only Admin can edit company information.");
@@ -312,14 +531,16 @@ function Settings({ profile, setProfile }) {
       return;
     }
 
+    // NOTIFICATIONS
     if (activeTab === "notifications") {
-      setMessage(
-        "Notification preferences updated for this session."
-      );
+      await saveNotificationPreferences();
+      return;
     }
   };
 
+  // --------------------------------------------------
   // SETTINGS TABS
+  // --------------------------------------------------
 
   const tabs = [
     {
@@ -361,7 +582,9 @@ function Settings({ profile, setProfile }) {
       : []),
   ];
 
+  // --------------------------------------------------
   // BUTTON STYLE
+  // --------------------------------------------------
 
   const saveButtonStyle = {
     background: "#075E63",
@@ -371,7 +594,9 @@ function Settings({ profile, setProfile }) {
     cursor: "pointer",
   };
 
+  // --------------------------------------------------
   // TIME FORMAT FOR LATE RULE
+  // --------------------------------------------------
 
   const getLateTime = () => {
     const [hours, minutes] =
@@ -395,6 +620,10 @@ function Settings({ profile, setProfile }) {
       }
     );
   };
+
+  // --------------------------------------------------
+  // PAGE JSX
+  // --------------------------------------------------
 
   return (
     <div className="settings-page">
@@ -543,8 +772,7 @@ function Settings({ profile, setProfile }) {
               {message}
             </div>
           )}
-
-          {/* PROFILE TAB */}
+                    {/* PROFILE TAB */}
 
           {activeTab === "profile" && (
             <form onSubmit={handleSave}>
@@ -555,6 +783,8 @@ function Settings({ profile, setProfile }) {
                   Manage your personal account information.
                 </p>
               </div>
+
+              {/* PROFILE AVATAR */}
 
               <div className="settings-avatar-section">
                 <div className="settings-avatar">
@@ -571,14 +801,23 @@ function Settings({ profile, setProfile }) {
                 <Camera size={18} />
               </div>
 
+              {/* PROFILE FORM */}
+
               <div className="settings-form-grid">
+
                 <label>
                   Full Name
 
                   <input
+                    type="text"
                     name="name"
-                    value={displayedProfile.name}
-                    readOnly
+                    value={profileForm.name}
+                    onChange={updateProfile}
+                    onClick={handleFieldClick}
+                    placeholder="Enter your full name"
+                    readOnly={isGuest}
+                    minLength={2}
+                    maxLength={100}
                   />
                 </label>
 
@@ -589,7 +828,12 @@ function Settings({ profile, setProfile }) {
                     type="email"
                     name="email"
                     value={displayedProfile.email}
-                    readOnly
+                    onChange={updateProfile}
+                    onClick={handleFieldClick}
+                    placeholder="Enter your email address"
+                    readOnly={isGuest}
+                    required={!isGuest}
+                    maxLength={254}
                   />
                 </label>
 
@@ -600,6 +844,18 @@ function Settings({ profile, setProfile }) {
                     name="role"
                     value={displayedProfile.role}
                     readOnly
+                    disabled
+                  />
+                </label>
+
+                <label>
+                  Department
+
+                  <input
+                    name="department"
+                    value={displayedProfile.department}
+                    readOnly
+                    disabled
                   />
                 </label>
 
@@ -608,23 +864,33 @@ function Settings({ profile, setProfile }) {
 
                   <input
                     name="phone"
+                    type="tel"
                     value={displayedProfile.phone}
                     onChange={updateProfile}
                     onClick={handleFieldClick}
                     placeholder="Enter phone number"
                     readOnly={isGuest}
+                    maxLength={20}
                   />
                 </label>
+
               </div>
 
               <button
                 className="settings-save-btn"
                 type="submit"
-                style={saveButtonStyle}
-                disabled={isGuest}
+                style={{
+                  ...saveButtonStyle,
+                  opacity: saving || isGuest ? 0.6 : 1,
+                  cursor: saving || isGuest
+                    ? "not-allowed"
+                    : "pointer",
+                }}
+                disabled={isGuest || saving}
               >
                 <Save size={16} />
-                Save Changes
+
+                {saving ? "Saving..." : "Save Changes"}
               </button>
             </form>
           )}
@@ -642,6 +908,7 @@ function Settings({ profile, setProfile }) {
               </div>
 
               <div className="settings-form-grid">
+
                 <label>
                   Company Name
 
@@ -684,6 +951,7 @@ function Settings({ profile, setProfile }) {
                     onChange={updateCompany}
                   />
                 </label>
+
               </div>
 
               <button
@@ -700,181 +968,203 @@ function Settings({ profile, setProfile }) {
           {/* NOTIFICATIONS TAB */}
 
           {activeTab === "notifications" && (
-            <div>
-              <div className="settings-section-heading">
-                <h2>Notification Preferences</h2>
+            <section className="settings-card">
+              <div className="settings-card-header">
+                <div>
+                  <h2>Notification Preferences</h2>
+                  <p>
+                    Choose which notifications you want to receive.
+                  </p>
+                </div>
 
-                <p>
-                  Choose which notifications you want to receive.
-                </p>
+                <Bell size={22} />
               </div>
 
-              {[
-                {
-                  key: "email",
-                  title: "Email Notifications",
-                  description:
-                    "Receive important updates through email.",
-                },
-                {
-                  key: "attendance",
-                  title: "Attendance Updates",
-                  description:
-                    "Get notified about employee attendance.",
-                },
-                {
-                  key: "leaves",
-                  title: "Leave Requests",
-                  description:
-                    "Receive updates about leave applications.",
-                },
-                {
-                  key: "performance",
-                  title: "Performance Updates",
-                  description:
-                    "Receive employee performance updates.",
-                },
-              ].map((item) => (
-                <div
-                  className="settings-notification-item"
-                  key={item.key}
-                >
-                  <div>
-                    <strong>{item.title}</strong>
-
-                    <p>{item.description}</p>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`settings-toggle ${
-                      notifications[item.key] ? "enabled" : ""
-                    }`}
-                    onClick={() =>
-                      toggleNotification(item.key)
-                    }
-                    aria-label={`Toggle ${item.title}`}
-                    aria-pressed={notifications[item.key]}
+              <div className="settings-options">
+                {[
+                  {
+                    key: "email",
+                    title: "Email Notifications",
+                    description:
+                      "Receive important updates through email.",
+                  },
+                  {
+                    key: "attendance",
+                    title: "Attendance Updates",
+                    description:
+                      "Get notified about attendance activities.",
+                  },
+                  {
+                    key: "leaves",
+                    title: "Leave Notifications",
+                    description:
+                      "Receive updates about leave requests.",
+                  },
+                  {
+                    key: "performance",
+                    title: "Performance Updates",
+                    description:
+                      "Get notified about performance reviews.",
+                  },
+                ].map((item) => (
+                  <div
+                    className="settings-option"
+                    key={item.key}
                   >
-                    <span />
-                  </button>
-                </div>
-              ))}
+                    <div>
+                      <h3>{item.title}</h3>
+                      <p>{item.description}</p>
+                    </div>
+
+                    <label className="settings-toggle">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(
+                          notifications[item.key]
+                        )}
+                        onChange={() =>
+                          toggleNotification(item.key)
+                        }
+                        disabled={isGuest}
+                      />
+
+                      <span className="settings-toggle-slider" />
+                    </label>
+                  </div>
+                ))}
+              </div>
 
               <button
-                className="settings-save-btn"
                 type="button"
+                className="settings-save-btn"
                 onClick={handleSave}
-                style={saveButtonStyle}
-                disabled={isGuest}
+                disabled={isGuest || saving}
               >
-                <Save size={16} />
-                Save Preferences
+                <Save size={17} />
+
+                {saving
+                  ? "Saving..."
+                  : "Save Preferences"}
               </button>
-            </div>
+            </section>
           )}
 
           {/* SECURITY TAB */}
 
           {activeTab === "security" && (
-            <form onSubmit={handleSave}>
-              <div className="settings-section-heading">
-                <h2>Security Settings</h2>
+            <section className="settings-card">
+              <div className="settings-card-header">
+                <div>
+                  <h2>Security Settings</h2>
+                  <p>
+                    Manage your account security settings.
+                  </p>
+                </div>
 
-                <p>
-                  Manage your account password.
-                </p>
+                <ShieldCheck size={22} />
               </div>
 
-              <div className="settings-security-form">
-                <label>
-                  Current Password
-
-                  <input
-                    type="password"
-                    value={security.currentPassword}
-                    onChange={(e) =>
-                      setSecurity((prev) => ({
-                        ...prev,
-                        currentPassword: e.target.value,
-                      }))
-                    }
-                    onClick={handleFieldClick}
-                    readOnly={isGuest}
-                    required={!isGuest}
-                  />
-                </label>
-
-                <label>
-                  New Password
-
-                  <input
-                    type="password"
-                    value={security.newPassword}
-                    onChange={(e) =>
-                      setSecurity((prev) => ({
-                        ...prev,
-                        newPassword: e.target.value,
-                      }))
-                    }
-                    onClick={handleFieldClick}
-                    minLength={8}
-                    readOnly={isGuest}
-                    required={!isGuest}
-                  />
-                </label>
-
-                <label>
-                  Confirm New Password
-
-                  <input
-                    type="password"
-                    value={security.confirmPassword}
-                    onChange={(e) =>
-                      setSecurity((prev) => ({
-                        ...prev,
-                        confirmPassword: e.target.value,
-                      }))
-                    }
-                    onClick={handleFieldClick}
-                    readOnly={isGuest}
-                    required={!isGuest}
-                  />
-                </label>
-              </div>
-
-              <button
-                className="settings-save-btn"
-                type="submit"
-                style={saveButtonStyle}
-                disabled={isGuest}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSave(e);
+                }}
               >
-                <ShieldCheck size={16} />
-                Update Password
-              </button>
-            </form>
-          )}
+                <div className="settings-form-grid">
 
-          {/* ATTENDANCE POLICY — ADMIN ONLY */}
+                  <div className="settings-field full-width">
+                    <label>Current Password</label>
+
+                    <input
+                      type="password"
+                      value={security.currentPassword}
+                      onChange={(e) =>
+                        setSecurity((prev) => ({
+                          ...prev,
+                          currentPassword: e.target.value,
+                        }))
+                      }
+                      placeholder="Enter current password"
+                      readOnly={isGuest}
+                      required={!isGuest}
+                    />
+                  </div>
+
+                  <div className="settings-field">
+                    <label>New Password</label>
+
+                    <input
+                      type="password"
+                      value={security.newPassword}
+                      onChange={(e) =>
+                        setSecurity((prev) => ({
+                          ...prev,
+                          newPassword: e.target.value,
+                        }))
+                      }
+                      placeholder="Enter new password"
+                      readOnly={isGuest}
+                      required={!isGuest}
+                    />
+                  </div>
+
+                  <div className="settings-field">
+                    <label>Confirm New Password</label>
+
+                    <input
+                      type="password"
+                      value={security.confirmPassword}
+                      onChange={(e) =>
+                        setSecurity((prev) => ({
+                          ...prev,
+                          confirmPassword: e.target.value,
+                        }))
+                      }
+                      placeholder="Confirm new password"
+                      readOnly={isGuest}
+                      required={!isGuest}
+                    />
+                  </div>
+
+                </div>
+
+                <button
+                  type="submit"
+                  className="settings-save-btn"
+                  disabled={isGuest || saving}
+                >
+                  <ShieldCheck size={17} />
+                  Update Password
+                </button>
+              </form>
+            </section>
+          )}
+                    {/* ATTENDANCE POLICY — ADMIN ONLY */}
 
           {activeTab === "attendance-policy" && isAdmin && (
-            <form onSubmit={handleSave}>
-              <div className="settings-section-heading">
-                <h2>Attendance Policy</h2>
+            <section className="settings-card">
+              <div className="settings-card-header">
+                <div>
+                  <h2>Attendance Policy</h2>
 
-                <p>
-                  Set the official office start time and employee
-                  grace period.
-                </p>
+                  <p>
+                    Configure office timing and attendance grace period.
+                  </p>
+                </div>
+
+                <Clock size={22} />
               </div>
 
               {policyLoading ? (
-                <p>Loading attendance settings...</p>
+                <p className="settings-info-text">
+                  Loading attendance policy...
+                </p>
               ) : (
                 <>
                   <div className="settings-form-grid">
-                    <label>
-                      Office Start Time
+
+                    <div className="settings-field">
+                      <label>Office Start Time</label>
 
                       <input
                         type="time"
@@ -885,65 +1175,48 @@ function Settings({ profile, setProfile }) {
                             officeStartTime: e.target.value,
                           }))
                         }
-                        required
                       />
-                    </label>
+                    </div>
 
-                    <label>
-                      Grace Period (Minutes)
+                    <div className="settings-field">
+                      <label>Grace Period (Minutes)</label>
 
                       <input
                         type="number"
                         min="0"
                         max="180"
-                        value={
-                          attendancePolicy.gracePeriodMinutes
-                        }
+                        value={attendancePolicy.gracePeriodMinutes}
                         onChange={(e) =>
                           setAttendancePolicy((prev) => ({
                             ...prev,
-                            gracePeriodMinutes:
-                              e.target.value === ""
-                                ? ""
-                                : Number(e.target.value),
+                            gracePeriodMinutes: e.target.value,
                           }))
                         }
-                        required
                       />
-                    </label>
+                    </div>
+
                   </div>
 
-                  <div
-                    style={{
-                      marginTop: "20px",
-                      padding: "16px",
-                      borderRadius: "12px",
-                      background: "#DDF2EF",
-                      border: "1px solid #B8E3DC",
-                      color: "#075E63",
-                    }}
-                  >
-                    <strong>Late Arrival Rule</strong>
+                  <div className="settings-policy-info">
+                    <Info size={18} />
 
-                    <p
-                      style={{
-                        margin: "8px 0 0",
-                        fontSize: "13px",
-                      }}
-                    >
-                      Employees checking in after{" "}
-                      <strong>{getLateTime()}</strong>{" "}
-                      will be marked Late.
-                    </p>
+                    <div>
+                      <h3>Late Arrival Rule</h3>
+
+                      <p>
+                        Employees checking in after {getLateTime()} will be
+                        marked late.
+                      </p>
+                    </div>
                   </div>
 
                   <button
+                    type="button"
                     className="settings-save-btn"
-                    type="submit"
-                    style={saveButtonStyle}
+                    onClick={saveAttendancePolicy}
                     disabled={saving || policyLoading}
                   >
-                    <Save size={16} />
+                    <Save size={17} />
 
                     {saving
                       ? "Saving..."
@@ -951,7 +1224,7 @@ function Settings({ profile, setProfile }) {
                   </button>
                 </>
               )}
-            </form>
+            </section>
           )}
 
         </div>

@@ -9,6 +9,13 @@ const router = express.Router();
 
 router.use(authMiddleware);
 
+// --------------------------------------------------
+// HELPERS
+// --------------------------------------------------
+
+const getCompanyId = (req) =>
+  req.companyId || req.user?.company;
+
 const escapeRegex = (value) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -20,31 +27,45 @@ const exactMatch = (value) => ({
 const getEmployeeName = (employee) =>
   `${employee.firstName} ${employee.lastName || ""}`.trim();
 
-const getAccessibleEmployees = async (user) => {
-  if (user.role === "Admin") {
-    return Employee.find({});
-  }
+const isCompanyOwner = (user) =>
+  user.role === "Admin" && Boolean(user.isCompanyOwner);
 
-  if (user.role === "Manager") {
+const canManagePerformance = (user) =>
+  isCompanyOwner(user) ||
+  (user.role === "Admin" &&
+    Boolean(user.permissions?.managePerformance));
+
+const getAccessibleEmployees = async (user, companyId) => {
+  const filter = {
+    company: companyId,
+  };
+
+  if (user.role === "Admin") {
+    if (!canManagePerformance(user)) {
+      return [];
+    }
+  } else if (user.role === "Manager") {
     if (!user.department) return [];
 
-    return Employee.find({
-      department: exactMatch(user.department),
-    });
+    filter.department = exactMatch(user.department);
+  } else if (user.role === "Employee") {
+    filter.$or = [
+      { user: user._id },
+      { email: user.email },
+    ];
+  } else {
+    return [];
   }
 
-  if (user.role === "Employee") {
-    return Employee.find({ email: user.email });
-  }
-
-  return [];
+  return Employee.find(filter);
 };
 
 const getRecordEmployee = (record, employees) => {
   if (record.employee) {
     return employees.find(
       (employee) =>
-        employee._id.toString() === record.employee.toString()
+        employee._id.toString() ===
+        record.employee.toString()
     );
   }
 
@@ -52,7 +73,7 @@ const getRecordEmployee = (record, employees) => {
     (employee) =>
       getEmployeeName(employee).toLowerCase() ===
         record.employeeName?.trim().toLowerCase() &&
-      employee.department.toLowerCase() ===
+      employee.department?.toLowerCase() ===
         record.department?.trim().toLowerCase()
   );
 };
@@ -82,25 +103,62 @@ const validatePerformance = (rating, goals, completed) =>
 
 const validateFeedback = (feedback) =>
   feedback === undefined ||
-  (typeof feedback === "string" && feedback.trim().length <= 2000);
+  (
+    typeof feedback === "string" &&
+    feedback.trim().length <= 2000
+  );
 
-// GET - Fetch performance records according to role
+// --------------------------------------------------
+// GET - FETCH PERFORMANCE RECORDS
+// --------------------------------------------------
+
 router.get("/", async (req, res) => {
   try {
-    const employees = await getAccessibleEmployees(req.user);
-    const employeeIds = employees.map((employee) => employee._id);
+    const user = req.user;
+    const companyId = getCompanyId(req);
 
-    if (employees.length === 0) {
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
+    if (!["Admin", "Manager", "Employee"].includes(user.role)) {
+      return res.status(403).json({
+        message: "Access denied.",
+      });
+    }
+
+    if (
+      user.role === "Admin" &&
+      !canManagePerformance(user)
+    ) {
+      return res.status(403).json({
+        message: "You do not have permission to view performance records.",
+      });
+    }
+
+    const employees = await getAccessibleEmployees(
+      user,
+      companyId
+    );
+
+    const employeeIds = employees.map(
+      (employee) => employee._id
+    );
+
+    if (employeeIds.length === 0) {
       return res.status(200).json([]);
     }
 
     const legacyConditions = employees.map((employee) => ({
       employee: null,
       employeeName: exactMatch(getEmployeeName(employee)),
-      department: exactMatch(employee.department),
+      department: exactMatch(employee.department || ""),
     }));
 
     const records = await Performance.find({
+      company: companyId,
       $or: [
         { employee: { $in: employeeIds } },
         ...legacyConditions,
@@ -117,14 +175,33 @@ router.get("/", async (req, res) => {
   }
 });
 
-// POST - Admin and Manager can add performance records
+// --------------------------------------------------
+// POST - ADD PERFORMANCE
+// --------------------------------------------------
+
 router.post("/", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (!["Admin", "Manager"].includes(user.role)) {
       return res.status(403).json({
         message: "Only Admin and Manager can add performance records.",
+      });
+    }
+
+    if (
+      user.role === "Admin" &&
+      !canManagePerformance(user)
+    ) {
+      return res.status(403).json({
+        message: "You do not have permission to add performance records.",
       });
     }
 
@@ -137,7 +214,10 @@ router.post("/", async (req, res) => {
       feedback,
     } = req.body;
 
-    const employees = await getAccessibleEmployees(user);
+    const employees = await getAccessibleEmployees(
+      user,
+      companyId
+    );
 
     let employee = null;
 
@@ -149,7 +229,8 @@ router.post("/", async (req, res) => {
       }
 
       employee = employees.find(
-        (item) => item._id.toString() === employeeId
+        (item) =>
+          item._id.toString() === employeeId
       );
     }
 
@@ -167,10 +248,10 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // Only active employees can receive new performance records
     if (employee.employmentStatus !== "Active") {
       return res.status(400).json({
-        message: "Performance records can only be added for active employees.",
+        message:
+          "Performance records can only be added for active employees.",
       });
     }
 
@@ -192,11 +273,13 @@ router.post("/", async (req, res) => {
 
     if (!validateFeedback(feedback)) {
       return res.status(400).json({
-        message: "Feedback must be text and cannot exceed 2000 characters.",
+        message:
+          "Feedback must be text and cannot exceed 2000 characters.",
       });
     }
 
     const record = await Performance.create({
+      company: companyId,
       employee: employee._id,
       employeeName: getEmployeeName(employee),
       role: employee.designation || "Employee",
@@ -213,19 +296,39 @@ router.post("/", async (req, res) => {
     console.error("Create performance error:", error);
 
     return res.status(400).json({
-      message: error.message || "Unable to create performance record.",
+      message:
+        error.message || "Unable to create performance record.",
     });
   }
 });
 
-// PUT - Admin and Manager can update accessible records
+// --------------------------------------------------
+// PUT - UPDATE PERFORMANCE
+// --------------------------------------------------
+
 router.put("/:id", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (!["Admin", "Manager"].includes(user.role)) {
       return res.status(403).json({
         message: "You cannot update performance records.",
+      });
+    }
+
+    if (
+      user.role === "Admin" &&
+      !canManagePerformance(user)
+    ) {
+      return res.status(403).json({
+        message: "You do not have permission to update performance records.",
       });
     }
 
@@ -235,8 +338,12 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    // Reject fields that are not allowed to be updated
-    const allowedFields = ["rating", "goals", "completed", "feedback"];
+    const allowedFields = [
+      "rating",
+      "goals",
+      "completed",
+      "feedback",
+    ];
 
     const unsupportedFields = Object.keys(req.body).filter(
       (field) => !allowedFields.includes(field)
@@ -248,7 +355,10 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    const existingRecord = await Performance.findById(req.params.id);
+    const existingRecord = await Performance.findOne({
+      _id: req.params.id,
+      company: companyId,
+    });
 
     if (!existingRecord) {
       return res.status(404).json({
@@ -256,8 +366,15 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    const employees = await getAccessibleEmployees(user);
-    const employee = getRecordEmployee(existingRecord, employees);
+    const employees = await getAccessibleEmployees(
+      user,
+      companyId
+    );
+
+    const employee = getRecordEmployee(
+      existingRecord,
+      employees
+    );
 
     if (!employee) {
       return res.status(403).json({
@@ -266,6 +383,7 @@ router.put("/:id", async (req, res) => {
     }
 
     const { rating, goals, completed, feedback } = req.body;
+
     const updateData = {};
 
     if (rating !== undefined) {
@@ -283,7 +401,8 @@ router.put("/:id", async (req, res) => {
     if (feedback !== undefined) {
       if (!validateFeedback(feedback)) {
         return res.status(400).json({
-          message: "Feedback must be text and cannot exceed 2000 characters.",
+          message:
+            "Feedback must be text and cannot exceed 2000 characters.",
         });
       }
 
@@ -296,8 +415,12 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    const updatedRating = updateData.rating ?? existingRecord.rating;
-    const updatedGoals = updateData.goals ?? existingRecord.goals;
+    const updatedRating =
+      updateData.rating ?? existingRecord.rating;
+
+    const updatedGoals =
+      updateData.goals ?? existingRecord.goals;
+
     const updatedCompleted =
       updateData.completed ?? existingRecord.completed;
 
@@ -313,9 +436,14 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    const record = await Performance.findByIdAndUpdate(
-      req.params.id,
-      { $set: updateData },
+    const record = await Performance.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        company: companyId,
+      },
+      {
+        $set: updateData,
+      },
       {
         new: true,
         runValidators: true,
@@ -332,14 +460,33 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-// DELETE - Admin and Manager can delete accessible records
+// --------------------------------------------------
+// DELETE - DELETE PERFORMANCE
+// --------------------------------------------------
+
 router.delete("/:id", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (!["Admin", "Manager"].includes(user.role)) {
       return res.status(403).json({
         message: "You cannot delete performance records.",
+      });
+    }
+
+    if (
+      user.role === "Admin" &&
+      !canManagePerformance(user)
+    ) {
+      return res.status(403).json({
+        message: "You do not have permission to delete performance records.",
       });
     }
 
@@ -349,7 +496,10 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    const record = await Performance.findById(req.params.id);
+    const record = await Performance.findOne({
+      _id: req.params.id,
+      company: companyId,
+    });
 
     if (!record) {
       return res.status(404).json({
@@ -357,7 +507,11 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    const employees = await getAccessibleEmployees(user);
+    const employees = await getAccessibleEmployees(
+      user,
+      companyId
+    );
+
     const employee = getRecordEmployee(record, employees);
 
     if (!employee) {
@@ -366,7 +520,7 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    await Performance.findByIdAndDelete(req.params.id);
+    await record.deleteOne();
 
     return res.status(200).json({
       message: "Performance record deleted successfully.",

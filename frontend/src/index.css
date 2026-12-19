@@ -18,3 +18,59 @@ textarea,
 select {
   font-family: inherit;
 }
+
+
+
+/* =========================================
+   PEOPRISM - GLOBAL PAGE BACKGROUND
+   Same background across all pages
+========================================= */
+
+.page-container {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  min-height: 100%;
+}
+
+/* Ensure all main page sections remain white */
+.page-container.payroll-page,
+.page-container > .page-header {
+  background-color: #ffffff !important;
+}
+
+/* Keep cards and content surfaces unchanged */
+.page-container .card,
+.page-container .stat-card {
+  background-color: #ffffff;
+}
+
+/* =========================================
+   PEOPRISM - SAME BACKGROUND FOR ALL PAGES
+========================================= */
+
+html,
+body,
+#root,
+.app-layout,
+.main-content {
+  background: #FAF7FA !important;
+  background-color: #FAF7FA !important;
+}
+
+/* Individual page backgrounds */
+
+.dashboard,
+.employees-page,
+.departments-page,
+.attendance-page,
+.leaves-page,
+.performance-page,
+.announcements-page,
+.payroll-page,
+.settings-page,
+.reports-page,
+.help-page,
+.help-support-page {
+  background: #FAF7FA !important;
+  background-color: #FAF7FA !important;
+}

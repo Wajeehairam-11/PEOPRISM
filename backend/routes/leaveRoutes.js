@@ -3,13 +3,20 @@ import mongoose from "mongoose";
 
 import Leave from "../models/Leave.js";
 import Employee from "../models/Employee.js";
+import User from "../models/User.js";
+import Notification from "../models/Notification.js";
 import authMiddleware from "../middleware/authMiddleware.js";
 
 const router = express.Router();
 
 router.use(authMiddleware);
 
+// --------------------------------------------------
 // HELPERS
+// --------------------------------------------------
+
+const getCompanyId = (req) =>
+  req.companyId || req.user?.company;
 
 const escapeRegex = (value) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -18,6 +25,14 @@ const exactMatch = (value) => ({
   $regex: `^${escapeRegex(value)}$`,
   $options: "i",
 });
+
+const isCompanyOwner = (user) =>
+  user.role === "Admin" && Boolean(user.isCompanyOwner);
+
+const canManageLeaves = (user) =>
+  isCompanyOwner(user) ||
+  (user.role === "Admin" &&
+    Boolean(user.permissions?.manageLeaves));
 
 const isValidDate = (value) => {
   if (
@@ -42,7 +57,6 @@ const calculateDays = (from, to) => {
   return Math.floor((end - start) / 86400000) + 1;
 };
 
-// Current date according to Indian Standard Time
 const getTodayInIndia = () =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -51,27 +65,91 @@ const getTodayInIndia = () =>
     day: "2-digit",
   }).format(new Date());
 
-// GET - Fetch leave requests according to role
+const getEmployeeForUser = async (user, companyId) =>
+  Employee.findOne({
+    company: companyId,
+    $or: [
+      { user: user._id },
+      { email: user.email },
+    ],
+  });
+
+// --------------------------------------------------
+// NOTIFICATION HELPER
+// --------------------------------------------------
+
+const createLeaveNotifications = async ({
+  companyId,
+  recipients,
+  title,
+  message,
+  type = "leave",
+  createdBy,
+}) => {
+  try {
+    const uniqueRecipients = [
+      ...new Map(
+        recipients
+          .filter(Boolean)
+          .map((recipient) => [
+            recipient._id.toString(),
+            recipient,
+          ])
+      ).values(),
+    ];
+
+    if (!uniqueRecipients.length) return;
+
+    await Promise.all(
+      uniqueRecipients.map((recipient) =>
+        Notification.create({
+          company: companyId,
+          user: recipient._id,
+          title,
+          message,
+          type,
+          createdBy,
+        })
+      )
+    );
+  } catch (error) {
+    console.error("Leave notification error:", error);
+  }
+};
+
+// --------------------------------------------------
+// GET - FETCH LEAVES
+// --------------------------------------------------
 
 router.get("/", async (req, res) => {
   try {
     const user = req.user;
-    let filter = {};
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
+
+    const filter = {
+      company: companyId,
+    };
 
     if (user.role === "Admin") {
-      filter = {};
+      if (!canManageLeaves(user)) {
+        return res.status(403).json({
+          message: "You do not have permission to view leave requests.",
+        });
+      }
     } else if (user.role === "Manager") {
       if (!user.department) {
         return res.status(200).json([]);
       }
 
-      filter = {
-        department: exactMatch(user.department),
-      };
+      filter.department = exactMatch(user.department);
     } else if (user.role === "Employee") {
-      filter = {
-        user: user._id,
-      };
+      filter.user = user._id;
     } else {
       return res.status(403).json({
         message: "You are not authorized to view leave requests.",
@@ -92,11 +170,20 @@ router.get("/", async (req, res) => {
   }
 });
 
-// POST - Employee submits a leave request
+// --------------------------------------------------
+// POST - EMPLOYEE SUBMITS LEAVE REQUEST
+// --------------------------------------------------
 
 router.post("/", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (user.role !== "Employee") {
       return res.status(403).json({
@@ -104,9 +191,10 @@ router.post("/", async (req, res) => {
       });
     }
 
-    const employee = await Employee.findOne({
-      email: user.email,
-    });
+    const employee = await getEmployeeForUser(
+      user,
+      companyId
+    );
 
     if (!employee) {
       return res.status(404).json({
@@ -131,8 +219,6 @@ router.post("/", async (req, res) => {
 
     const { leaveType, from, to, reason } = req.body;
 
-    // Validate request details
-
     if (
       typeof leaveType !== "string" ||
       !leaveType.trim() ||
@@ -148,15 +234,11 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // Validate date range
-
     if (to < from) {
       return res.status(400).json({
         message: "End date cannot be before start date.",
       });
     }
-
-    // Prevent past-date leave requests
 
     if (from < getTodayInIndia()) {
       return res.status(400).json({
@@ -172,9 +254,8 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // Prevent overlapping pending or approved requests
-
     const overlappingLeave = await Leave.findOne({
+      company: companyId,
       user: user._id,
       status: {
         $in: ["Pending", "Approved"],
@@ -194,9 +275,8 @@ router.post("/", async (req, res) => {
       });
     }
 
-    // Create leave request
-
     const leave = await Leave.create({
+      company: companyId,
       employee: employee._id,
       name: `${employee.firstName} ${employee.lastName || ""}`.trim(),
       department: employee.department,
@@ -209,6 +289,49 @@ router.post("/", async (req, res) => {
       user: user._id,
     });
 
+    // ----------------------------------------------
+    // NOTIFY ADMINS AND DEPARTMENT MANAGERS
+    // ----------------------------------------------
+
+    const adminRecipients = await User.find({
+      company: companyId,
+      role: "Admin",
+      isActive: true,
+      $or: [
+        { isCompanyOwner: true },
+        { "permissions.manageLeaves": true },
+      ],
+      _id: {
+        $ne: user._id,
+      },
+    }).select("_id");
+
+    let managerRecipients = [];
+
+    if (employee.department) {
+      managerRecipients = await User.find({
+        company: companyId,
+        role: "Manager",
+        isActive: true,
+        department: exactMatch(employee.department),
+        _id: {
+          $ne: user._id,
+        },
+      }).select("_id");
+    }
+
+    await createLeaveNotifications({
+      companyId,
+      recipients: [
+        ...adminRecipients,
+        ...managerRecipients,
+      ],
+      title: "New Leave Request",
+      message: `${leave.name} submitted a ${leave.leaveType} leave request for ${leave.days} day(s).`,
+      type: "leave",
+      createdBy: user._id,
+    });
+
     return res.status(201).json(leave);
   } catch (error) {
     console.error("Create leave error:", error);
@@ -219,15 +342,33 @@ router.post("/", async (req, res) => {
   }
 });
 
-// PUT - Admin/Manager approve or reject
+// --------------------------------------------------
+// PUT - ADMIN / MANAGER APPROVE OR REJECT
+// --------------------------------------------------
 
 router.put("/:id", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (!["Admin", "Manager"].includes(user.role)) {
       return res.status(403).json({
         message: "You cannot update leave request status.",
+      });
+    }
+
+    if (
+      user.role === "Admin" &&
+      !canManageLeaves(user)
+    ) {
+      return res.status(403).json({
+        message: "You do not have permission to manage leaves.",
       });
     }
 
@@ -245,35 +386,24 @@ router.put("/:id", async (req, res) => {
       });
     }
 
-    const leave = await Leave.findById(req.params.id);
-
-    if (!leave) {
-      return res.status(404).json({
-        message: "Leave request not found.",
-      });
-    }
-
-    // Manager can manage only assigned department requests
+    const filter = {
+      _id: req.params.id,
+      company: companyId,
+    };
 
     if (user.role === "Manager") {
-      if (
-        !user.department ||
-        !leave.department ||
-        leave.department.toLowerCase() !==
-          user.department.toLowerCase()
-      ) {
+      if (!user.department) {
         return res.status(403).json({
-          message:
-            "You can manage only your department's leave requests.",
+          message: "No department assigned to this manager.",
         });
       }
-    }
 
-    // Process only Pending requests
+      filter.department = exactMatch(user.department);
+    }
 
     const updatedLeave = await Leave.findOneAndUpdate(
       {
-        _id: req.params.id,
+        ...filter,
         status: "Pending",
       },
       {
@@ -288,9 +418,64 @@ router.put("/:id", async (req, res) => {
     );
 
     if (!updatedLeave) {
+      const existingLeave = await Leave.findOne(filter);
+
+      if (!existingLeave) {
+        return res.status(404).json({
+          message: "Leave request not found or access denied.",
+        });
+      }
+
       return res.status(409).json({
+        message: "This leave request has already been processed.",
+      });
+    }
+
+    // ----------------------------------------------
+    // NOTIFY EMPLOYEE ABOUT LEAVE STATUS
+    // ----------------------------------------------
+
+    let employeeRecipient = null;
+
+    if (updatedLeave.user) {
+      employeeRecipient = await User.findOne({
+        _id: updatedLeave.user,
+        company: companyId,
+        role: "Employee",
+        isActive: true,
+      }).select("_id");
+    }
+
+    if (!employeeRecipient) {
+      const employee = await Employee.findOne({
+        _id: updatedLeave.employee,
+        company: companyId,
+      });
+
+      if (employee?.email) {
+        employeeRecipient = await User.findOne({
+          email: employee.email.toLowerCase(),
+          company: companyId,
+          role: "Employee",
+          isActive: true,
+        }).select("_id");
+      }
+    }
+
+    if (employeeRecipient) {
+      await createLeaveNotifications({
+        companyId,
+        recipients: [employeeRecipient],
+        title:
+          status === "Approved"
+            ? "Leave Request Approved"
+            : "Leave Request Rejected",
         message:
-          "This leave request has already been processed.",
+          status === "Approved"
+            ? `Your ${updatedLeave.leaveType} leave request from ${updatedLeave.from} to ${updatedLeave.to} has been approved.`
+            : `Your ${updatedLeave.leaveType} leave request from ${updatedLeave.from} to ${updatedLeave.to} has been rejected.`,
+        type: "leave",
+        createdBy: user._id,
       });
     }
 
@@ -304,11 +489,21 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-// DELETE - Employee cancels own pending request; Admin deletes any
+// --------------------------------------------------
+// DELETE - EMPLOYEE CANCELS OWN PENDING REQUEST
+// ADMIN CAN DELETE ANY COMPANY REQUEST
+// --------------------------------------------------
 
 router.delete("/:id", async (req, res) => {
   try {
     const user = req.user;
+    const companyId = getCompanyId(req);
+
+    if (!companyId) {
+      return res.status(403).json({
+        message: "Your account is not linked to a company.",
+      });
+    }
 
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({
@@ -316,7 +511,10 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    const leave = await Leave.findById(req.params.id);
+    const leave = await Leave.findOne({
+      _id: req.params.id,
+      company: companyId,
+    });
 
     if (!leave) {
       return res.status(404).json({
@@ -325,8 +523,6 @@ router.delete("/:id", async (req, res) => {
     }
 
     if (user.role === "Employee") {
-      // Employee can cancel only own request
-
       if (
         !leave.user ||
         leave.user.toString() !== user._id.toString()
@@ -336,20 +532,24 @@ router.delete("/:id", async (req, res) => {
         });
       }
 
-      // Only Pending requests can be cancelled
-
       if (leave.status !== "Pending") {
         return res.status(400).json({
           message: "Only pending leave requests can be cancelled.",
         });
       }
-    } else if (user.role !== "Admin") {
+    } else if (user.role === "Admin") {
+      if (!canManageLeaves(user)) {
+        return res.status(403).json({
+          message: "You do not have permission to delete leave requests.",
+        });
+      }
+    } else {
       return res.status(403).json({
-        message: "Only Admin can delete other leave requests.",
+        message: "Only employees or Admin can delete leave requests.",
       });
     }
 
-    await Leave.findByIdAndDelete(req.params.id);
+    await leave.deleteOne();
 
     return res.status(200).json({
       message: "Leave request deleted successfully.",

@@ -16,6 +16,8 @@ import {
   X,
   Download,
   UserCircle,
+  Megaphone,
+  Wallet,
 } from "lucide-react";
 
 import { NavLink, useNavigate } from "react-router-dom";
@@ -24,22 +26,18 @@ import { useAuth } from "../context/AuthContext";
 function Sidebar({ profileName }) {
   const navigate = useNavigate();
 
-  const {
-    logout,
-    isGuest,
-    guestView,
-    user,
-  } = useAuth();
+  const { logout, isGuest, guestView, user } = useAuth();
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
+  const [isInstalled, setIsInstalled] = useState(false);
 
   const role = user?.role;
 
   const isGuestEmployee = isGuest && guestView === "employee";
   const isGuestManagement = isGuest && !isGuestEmployee;
 
-  // OFFICIAL PEOPRISM BRAND ICON
+  // BRAND ICON
   const BrandIcon = ({ size = 42 }) => (
     <img
       src="/peoprism-icon-512.png"
@@ -57,15 +55,21 @@ function Sidebar({ profileName }) {
     />
   );
 
-  // PWA INSTALL PROMPT
-
+  // PWA INSTALL DETECTION
   useEffect(() => {
+    const standalone =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.navigator.standalone === true;
+
+    setIsInstalled(standalone);
+
     const handleBeforeInstallPrompt = (event) => {
       event.preventDefault();
       setInstallPrompt(event);
     };
 
     const handleAppInstalled = () => {
+      setIsInstalled(true);
       setInstallPrompt(null);
     };
 
@@ -74,10 +78,7 @@ function Sidebar({ profileName }) {
       handleBeforeInstallPrompt
     );
 
-    window.addEventListener(
-      "appinstalled",
-      handleAppInstalled
-    );
+    window.addEventListener("appinstalled", handleAppInstalled);
 
     return () => {
       window.removeEventListener(
@@ -85,29 +86,39 @@ function Sidebar({ profileName }) {
         handleBeforeInstallPrompt
       );
 
-      window.removeEventListener(
-        "appinstalled",
-        handleAppInstalled
-      );
+      window.removeEventListener("appinstalled", handleAppInstalled);
     };
   }, []);
 
-  // INSTALL APP
+  // MOBILE BODY SCROLL LOCK
+  useEffect(() => {
+    if (menuOpen) {
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "";
+    }
 
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [menuOpen]);
+
+  // INSTALL APP
   const handleInstall = async () => {
     if (!installPrompt) {
       alert(
-        "PEOPRISM installation is not available yet. Please use your browser's Install App option when it becomes available."
+        "To install PEOPRISM, open your browser menu and select Install App or Add to Home Screen."
       );
       return;
     }
 
     try {
-      installPrompt.prompt();
+      await installPrompt.prompt();
 
       const result = await installPrompt.userChoice;
 
       if (result.outcome === "accepted") {
+        setIsInstalled(true);
         setInstallPrompt(null);
       }
     } catch (error) {
@@ -116,15 +127,17 @@ function Sidebar({ profileName }) {
   };
 
   // LOGOUT
-
-  const handleLogout = () => {
-    logout();
-    setMenuOpen(false);
-    navigate("/");
+  const handleLogout = async () => {
+    try {
+      await logout();
+      setMenuOpen(false);
+      navigate("/", { replace: true });
+    } catch (error) {
+      console.error("Logout error:", error);
+    }
   };
 
   // ADMIN NAVIGATION
-
   const adminMenu = [
     { name: "Dashboard", icon: LayoutDashboard, path: "/" },
     { name: "Employees", icon: Users, path: "/employees" },
@@ -132,11 +145,12 @@ function Sidebar({ profileName }) {
     { name: "Attendance", icon: CalendarCheck, path: "/attendance" },
     { name: "Leave Management", icon: CalendarDays, path: "/leaves" },
     { name: "Performance", icon: TrendingUp, path: "/performance" },
+    { name: "Payroll", icon: Wallet, path: "/payroll" },
     { name: "Reports", icon: ChartNoAxesCombined, path: "/reports" },
+    { name: "Announcements", icon: Megaphone, path: "/announcements" },
   ];
 
   // MANAGER NAVIGATION
-
   const managerMenu = [
     { name: "Dashboard", icon: LayoutDashboard, path: "/" },
     { name: "My Team", icon: Users, path: "/employees" },
@@ -144,21 +158,23 @@ function Sidebar({ profileName }) {
     { name: "Attendance", icon: CalendarCheck, path: "/attendance" },
     { name: "Leave Management", icon: CalendarDays, path: "/leaves" },
     { name: "Performance", icon: TrendingUp, path: "/performance" },
+    { name: "Team Payroll", icon: Wallet, path: "/payroll" },
     { name: "Reports", icon: ChartNoAxesCombined, path: "/reports" },
+    { name: "Announcements", icon: Megaphone, path: "/announcements" },
   ];
 
-  // EMPLOYEE PERSONAL PORTAL
-
+  // EMPLOYEE NAVIGATION
   const employeeMenu = [
     { name: "My Dashboard", icon: LayoutDashboard, path: "/" },
     { name: "My Details", icon: UserCircle, path: "/employees" },
     { name: "My Attendance", icon: CalendarCheck, path: "/attendance" },
     { name: "My Leaves", icon: CalendarDays, path: "/leaves" },
     { name: "My Performance", icon: TrendingUp, path: "/performance" },
+    { name: "My Payroll", icon: Wallet, path: "/my-payroll" },
+    { name: "Announcements", icon: Megaphone, path: "/announcements" },
   ];
 
-  // GUEST MANAGEMENT PREVIEW
-
+  // GUEST MANAGEMENT NAVIGATION
   const guestManagementMenu = [
     { name: "Dashboard", icon: LayoutDashboard, path: "/" },
     { name: "Employees", icon: Users, path: "/employees" },
@@ -167,13 +183,13 @@ function Sidebar({ profileName }) {
     { name: "Leave Management", icon: CalendarDays, path: "/leaves" },
     { name: "Performance", icon: TrendingUp, path: "/performance" },
     { name: "Reports", icon: ChartNoAxesCombined, path: "/reports" },
+    { name: "Announcements", icon: Megaphone, path: "/announcements" },
   ];
 
-  // SELECT MENU BY ROLE / PREVIEW
-
+  // SELECT MENU
   const menuItems = isGuest
     ? isGuestEmployee
-      ? employeeMenu
+      ? employeeMenu.filter((item) => item.path !== "/my-payroll")
       : guestManagementMenu
     : role === "Admin"
     ? adminMenu
@@ -182,7 +198,6 @@ function Sidebar({ profileName }) {
     : employeeMenu;
 
   // DISPLAY ROLE
-
   const displayRole = isGuest
     ? isGuestEmployee
       ? "Employee Preview"
@@ -193,8 +208,7 @@ function Sidebar({ profileName }) {
     ? "Department Manager"
     : "Employee";
 
-  // PROFILE NAME
-
+  // DISPLAY NAME
   const displayName = isGuest
     ? isGuestEmployee
       ? "Employee Preview"
@@ -208,7 +222,6 @@ function Sidebar({ profileName }) {
   return (
     <>
       {/* MOBILE HEADER */}
-
       <header className="mobile-header">
         <div className="mobile-brand">
           <BrandIcon size={38} />
@@ -218,7 +231,7 @@ function Sidebar({ profileName }) {
         <button
           type="button"
           className="hamburger-btn"
-          onClick={() => setMenuOpen(!menuOpen)}
+          onClick={() => setMenuOpen((previous) => !previous)}
           aria-label="Toggle navigation menu"
           aria-expanded={menuOpen}
         >
@@ -227,37 +240,29 @@ function Sidebar({ profileName }) {
       </header>
 
       {/* MOBILE OVERLAY */}
-
       {menuOpen && (
         <div
           className="sidebar-overlay"
           onClick={closeMenu}
+          aria-hidden="true"
         />
       )}
 
       {/* SIDEBAR */}
-
       <aside
-        className={`sidebar ${
-          menuOpen ? "sidebar-open" : ""
-        }`}
+        className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}
       >
         {/* BRAND */}
-
         <div className="sidebar-brand">
           <BrandIcon size={44} />
 
           <div>
             <h2>PEOPRISM</h2>
-
-            <span>
-              People First. Progress Always.
-            </span>
+            <span>People First. Progress Always.</span>
           </div>
         </div>
 
-        {/* WORKSPACE NAVIGATION */}
-
+        {/* NAVIGATION */}
         <div className="sidebar-section">
           <p className="sidebar-label">
             {isGuestEmployee
@@ -284,7 +289,6 @@ function Sidebar({ profileName }) {
                   }
                 >
                   <Icon size={19} strokeWidth={1.8} />
-
                   <span>{item.name}</span>
                 </NavLink>
               );
@@ -293,11 +297,8 @@ function Sidebar({ profileName }) {
         </div>
 
         {/* BOTTOM SECTION */}
-
         <div className="sidebar-bottom">
-
           {/* SETTINGS */}
-
           {!isGuestEmployee && (
             <NavLink
               to="/settings"
@@ -314,7 +315,6 @@ function Sidebar({ profileName }) {
           )}
 
           {/* HELP */}
-
           <NavLink
             to="/help"
             onClick={closeMenu}
@@ -329,20 +329,19 @@ function Sidebar({ profileName }) {
           </NavLink>
 
           {/* INSTALL APP */}
-
-          <button
-            type="button"
-            className="sidebar-install-button"
-            onClick={handleInstall}
-          >
-            <Download size={18} />
-            <span>Install App</span>
-          </button>
+          {!isInstalled && (
+            <button
+              type="button"
+              className="sidebar-install-button"
+              onClick={handleInstall}
+            >
+              <Download size={18} />
+              <span>Install App</span>
+            </button>
+          )}
 
           {/* PROFILE */}
-
           <div className="sidebar-profile">
-
             <div className="profile-avatar">
               <UserRound size={20} />
             </div>
@@ -353,7 +352,6 @@ function Sidebar({ profileName }) {
             </div>
 
             {/* LOGOUT */}
-
             <button
               type="button"
               className="logout-button"
@@ -363,7 +361,6 @@ function Sidebar({ profileName }) {
             >
               <LogOut size={18} />
             </button>
-
           </div>
         </div>
       </aside>

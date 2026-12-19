@@ -6,6 +6,7 @@ import Sidebar from "./components/Sidebar";
 import Auth from "./pages/Auth";
 
 import Dashboard from "./pages/Dashboard";
+import EmployeeDashboard from "./pages/EmployeeDashboard";
 import Employees from "./pages/Employees";
 import Departments from "./pages/Departments";
 import Attendance from "./pages/Attendance";
@@ -14,6 +15,8 @@ import Performance from "./pages/Performance";
 import Reports from "./pages/Reports";
 import Settings from "./pages/Settings";
 import Help from "./pages/Help";
+import Announcements from "./pages/Announcements";
+import Payroll from "./pages/Payroll";
 
 import "./App.css";
 
@@ -46,6 +49,7 @@ function App() {
     }
   }, [user]);
 
+  // LOADING
   if (loading) {
     return (
       <div className="auth-page">
@@ -56,6 +60,7 @@ function App() {
     );
   }
 
+  // AUTHENTICATION
   if (!user && !isGuest) {
     return <Auth />;
   }
@@ -65,6 +70,10 @@ function App() {
   const isEmployee = role === "Employee";
 
   const activeGuestView = guestView || "management";
+
+  const isEmployeeView =
+    isEmployee ||
+    (isGuest && activeGuestView === "employee");
 
   // ROLE-BASED PAGE ACCESS
   const allowedPages = {
@@ -76,8 +85,10 @@ function App() {
       "/leaves",
       "/performance",
       "/reports",
+      "/payroll",
       "/settings",
       "/help",
+      "/announcements",
     ],
 
     Manager: [
@@ -88,8 +99,10 @@ function App() {
       "/leaves",
       "/performance",
       "/reports",
+      "/payroll",
       "/settings",
       "/help",
+      "/announcements",
     ],
 
     Employee: [
@@ -98,8 +111,9 @@ function App() {
       "/attendance",
       "/leaves",
       "/performance",
-      "/settings",
+      "/my-payroll",
       "/help",
+      "/announcements",
     ],
 
     GuestManagement: [
@@ -112,6 +126,7 @@ function App() {
       "/reports",
       "/settings",
       "/help",
+      "/announcements",
     ],
 
     GuestEmployee: [
@@ -121,6 +136,7 @@ function App() {
       "/leaves",
       "/performance",
       "/help",
+      "/announcements",
     ],
   };
 
@@ -130,11 +146,13 @@ function App() {
       : "GuestManagement"
     : role;
 
-  const accessiblePages = allowedPages[currentRole] || ["/"];
+  const accessiblePages =
+    allowedPages[currentRole] || ["/"];
 
   const canAccess = (path) =>
     accessiblePages.includes(path);
 
+  // PROTECTED PAGE
   const ProtectedPage = ({ path, children }) => {
     if (!canAccess(path)) {
       return <Navigate to="/" replace />;
@@ -143,6 +161,7 @@ function App() {
     return children;
   };
 
+  // PROFILE INFORMATION
   const profileName = isGuest
     ? activeGuestView === "employee"
       ? "Employee Preview"
@@ -161,12 +180,16 @@ function App() {
 
   return (
     <div className="app-layout">
+
+      {/* SIDEBAR */}
       <Sidebar
         profileName={profileName}
         profileRole={profileRole}
       />
 
       <main className="main-content">
+
+        {/* GUEST PREVIEW BANNER */}
         {isGuest && (
           <div
             style={{
@@ -199,7 +222,7 @@ function App() {
                   fontSize: "12px",
                 }}
               >
-                Explore PEOPRISM without creating an account.
+                Explore PEOPRISM using demo data.
               </span>
             </div>
 
@@ -212,8 +235,12 @@ function App() {
             >
               <button
                 type="button"
-                onClick={() => switchGuestView("management")}
-                disabled={activeGuestView === "management"}
+                onClick={() =>
+                  switchGuestView("management")
+                }
+                disabled={
+                  activeGuestView === "management"
+                }
                 style={{
                   padding: "9px 13px",
                   borderRadius: "8px",
@@ -235,8 +262,12 @@ function App() {
 
               <button
                 type="button"
-                onClick={() => switchGuestView("employee")}
-                disabled={activeGuestView === "employee"}
+                onClick={() =>
+                  switchGuestView("employee")
+                }
+                disabled={
+                  activeGuestView === "employee"
+                }
                 style={{
                   padding: "9px 13px",
                   borderRadius: "8px",
@@ -259,14 +290,24 @@ function App() {
           </div>
         )}
 
+        {/* APPLICATION ROUTES */}
         <Routes>
+
+          {/* ROLE-BASED DASHBOARD */}
           <Route
             path="/"
             element={
-              <Dashboard profileName={profileName} />
+              isEmployeeView ? (
+                <EmployeeDashboard />
+              ) : (
+                <Dashboard
+                  profileName={profileName}
+                />
+              )
             }
           />
 
+          {/* EMPLOYEES / MY DETAILS */}
           <Route
             path="/employees"
             element={
@@ -277,6 +318,16 @@ function App() {
           />
 
           <Route
+            path="/my-profile"
+            element={
+              <ProtectedPage path="/employees">
+                <Employees />
+              </ProtectedPage>
+            }
+          />
+
+          {/* DEPARTMENTS */}
+          <Route
             path="/departments"
             element={
               <ProtectedPage path="/departments">
@@ -285,6 +336,7 @@ function App() {
             }
           />
 
+          {/* ATTENDANCE */}
           <Route
             path="/attendance"
             element={
@@ -295,6 +347,16 @@ function App() {
           />
 
           <Route
+            path="/my-attendance"
+            element={
+              <ProtectedPage path="/attendance">
+                <Attendance />
+              </ProtectedPage>
+            }
+          />
+
+          {/* LEAVES */}
+          <Route
             path="/leaves"
             element={
               <ProtectedPage path="/leaves">
@@ -304,6 +366,16 @@ function App() {
           />
 
           <Route
+            path="/my-leaves"
+            element={
+              <ProtectedPage path="/leaves">
+                <Leaves />
+              </ProtectedPage>
+            }
+          />
+
+          {/* PERFORMANCE */}
+          <Route
             path="/performance"
             element={
               <ProtectedPage path="/performance">
@@ -312,6 +384,7 @@ function App() {
             }
           />
 
+          {/* REPORTS */}
           <Route
             path="/reports"
             element={
@@ -321,6 +394,27 @@ function App() {
             }
           />
 
+          {/* PAYROLL - ADMIN AND MANAGER */}
+          <Route
+            path="/payroll"
+            element={
+              <ProtectedPage path="/payroll">
+                <Payroll />
+              </ProtectedPage>
+            }
+          />
+
+          {/* MY PAYROLL - EMPLOYEE */}
+          <Route
+            path="/my-payroll"
+            element={
+              <ProtectedPage path="/my-payroll">
+                <Payroll />
+              </ProtectedPage>
+            }
+          />
+
+          {/* SETTINGS */}
           <Route
             path="/settings"
             element={
@@ -333,6 +427,7 @@ function App() {
             }
           />
 
+          {/* HELP */}
           <Route
             path="/help"
             element={
@@ -342,10 +437,24 @@ function App() {
             }
           />
 
+          {/* ANNOUNCEMENTS */}
+          <Route
+            path="/announcements"
+            element={
+              <ProtectedPage path="/announcements">
+                <Announcements />
+              </ProtectedPage>
+            }
+          />
+
+          {/* INVALID ROUTES */}
           <Route
             path="*"
-            element={<Navigate to="/" replace />}
+            element={
+              <Navigate to="/" replace />
+            }
           />
+
         </Routes>
       </main>
     </div>

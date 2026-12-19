@@ -3,8 +3,10 @@ dotenv.config();
 
 import express from "express";
 import cors from "cors";
+
 import connectDB from "./config/db.js";
 
+// Existing routes
 import employeeRoutes from "./routes/employeeRoutes.js";
 import departmentRoutes from "./routes/DepartmentRoutes.js";
 import attendanceRoutes from "./routes/attendanceRoutes.js";
@@ -14,9 +16,18 @@ import authRoutes from "./routes/authRoutes.js";
 import feedbackRoutes from "./routes/feedbackRoutes.js";
 import settingsRoutes from "./routes/settingsRoutes.js";
 
+// Additional routes
+import announcementRoutes from "./routes/announcementRoutes.js";
+import notificationRoutes from "./routes/notificationRoutes.js";
+import companyRoutes from "./routes/companyRoutes.js";
+import payrollRoutes from "./routes/payrollRoutes.js";
+
 const app = express();
 
-// Allowed frontend origins
+// --------------------------------------------------
+// CORS CONFIGURATION
+// --------------------------------------------------
+
 const allowedOrigins = [
   "http://localhost:5173",
   process.env.FRONTEND_URL,
@@ -24,7 +35,6 @@ const allowedOrigins = [
   .filter(Boolean)
   .map((origin) => origin.replace(/\/$/, ""));
 
-// Middleware
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -40,24 +50,73 @@ app.use(
 
       return callback(new Error("Not allowed by CORS"));
     },
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+
+    methods: [
+      "GET",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+    ],
+
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+    ],
   })
 );
 
+// --------------------------------------------------
+// BODY PARSER
+// --------------------------------------------------
+
 app.use(express.json({ limit: "10mb" }));
 
-// API Routes
+// --------------------------------------------------
+// API ROUTES
+// --------------------------------------------------
+
+// Authentication
+console.log("AUTH ROUTES LOADED");
 app.use("/api/auth", authRoutes);
+
+// Employee Management
 app.use("/api/employees", employeeRoutes);
+
+// Department Management
 app.use("/api/departments", departmentRoutes);
+
+// Attendance Management
 app.use("/api/attendance", attendanceRoutes);
+
+// Leave Management
 app.use("/api/leaves", leaveRoutes);
+
+// Performance Management
 app.use("/api/performance", performanceRoutes);
+
+// Payroll Management
+app.use("/api/payroll", payrollRoutes);
+
+// Feedback
 app.use("/api/feedback", feedbackRoutes);
+
+// Organization Settings
 app.use("/api/settings", settingsRoutes);
 
-// Health Check
+// Company Announcements
+app.use("/api/announcements", announcementRoutes);
+
+// User Notifications
+app.use("/api/notifications", notificationRoutes);
+
+// Company Management
+app.use("/api/companies", companyRoutes);
+
+// --------------------------------------------------
+// HEALTH CHECK
+// --------------------------------------------------
+
 app.get("/", (req, res) => {
   return res.status(200).json({
     success: true,
@@ -65,7 +124,10 @@ app.get("/", (req, res) => {
   });
 });
 
-// Invalid Route Handler
+// --------------------------------------------------
+// INVALID ROUTE HANDLER
+// --------------------------------------------------
+
 app.use((req, res) => {
   return res.status(404).json({
     success: false,
@@ -73,7 +135,10 @@ app.use((req, res) => {
   });
 });
 
-// Global Error Handler
+// --------------------------------------------------
+// GLOBAL ERROR HANDLER
+// --------------------------------------------------
+
 app.use((error, req, res, next) => {
   console.error("Server Error:", error.message);
 
@@ -90,7 +155,10 @@ app.use((error, req, res, next) => {
   });
 });
 
-// Start Server
+// --------------------------------------------------
+// START SERVER
+// --------------------------------------------------
+
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
@@ -98,10 +166,16 @@ const startServer = async () => {
     await connectDB();
 
     app.listen(PORT, () => {
-      console.log(`PEOPRISM Server running on port ${PORT}`);
+      console.log(
+        `PEOPRISM Server running on port ${PORT}`
+      );
     });
   } catch (error) {
-    console.error("Server startup failed:", error.message);
+    console.error(
+      "Server startup failed:",
+      error.message
+    );
+
     process.exit(1);
   }
 };

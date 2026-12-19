@@ -8,6 +8,13 @@ const employeeSchema = new mongoose.Schema(
       default: undefined,
     },
 
+    // New: Company association
+    company: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Company",
+      default: null,
+    },
+
     firstName: {
       type: String,
       required: true,
@@ -100,6 +107,22 @@ employeeSchema.index(
     },
   }
 );
+
+// New: Company-based lookup indexes.
+employeeSchema.index({
+  company: 1,
+  department: 1,
+});
+
+employeeSchema.index({
+  company: 1,
+  employmentStatus: 1,
+});
+
+employeeSchema.index({
+  company: 1,
+  email: 1,
+});
 
 const Employee = mongoose.model("Employee", employeeSchema);
 

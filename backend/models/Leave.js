@@ -25,6 +25,13 @@ const calculateDays = (from, to) => {
 
 const leaveSchema = new mongoose.Schema(
   {
+    // Company association
+    company: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Company",
+      default: null,
+    },
+
     employee: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Employee",
@@ -71,9 +78,11 @@ const leaveSchema = new mongoose.Schema(
         },
         {
           validator: function (value) {
-            return isValidDate(value) &&
+            return (
+              isValidDate(value) &&
               isValidDate(this.from) &&
-              value >= this.from;
+              value >= this.from
+            );
           },
           message: "End date cannot be before start date.",
         },
@@ -129,20 +138,31 @@ const leaveSchema = new mongoose.Schema(
 
 // Employee leave history
 leaveSchema.index({
+  company: 1,
   user: 1,
   createdAt: -1,
 });
 
 // Department leave management
 leaveSchema.index({
+  company: 1,
   department: 1,
   createdAt: -1,
 });
 
-// Leave overlap checks
+// Leave overlap lookup
 leaveSchema.index({
+  company: 1,
   user: 1,
   status: 1,
+  from: 1,
+  to: 1,
+});
+
+// Employee leave history lookup
+leaveSchema.index({
+  company: 1,
+  employee: 1,
   from: 1,
   to: 1,
 });
