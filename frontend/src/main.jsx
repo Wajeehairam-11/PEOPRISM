@@ -8,16 +8,32 @@ import App from "./App.jsx";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { GuestDataProvider } from "./context/GuestDataContext.jsx";
 
-// PEOPRISM PWA Service Worker Registration
+// Capture PWA install event before React mounts
+window.deferredPEOPRISMInstallPrompt = null;
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+
+  window.deferredPEOPRISMInstallPrompt = event;
+
+  window.dispatchEvent(
+    new Event("peoprism-install-ready")
+  );
+});
+
+window.addEventListener("appinstalled", () => {
+  window.deferredPEOPRISMInstallPrompt = null;
+});
+
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker
       .register("/sw.js")
       .then((registration) => {
-        console.log("PEOPRISM Service Worker registered:", registration.scope);
+        console.log("PEOPRISM Service Worker active:", registration.scope);
       })
       .catch((error) => {
-        console.error("PEOPRISM Service Worker registration failed:", error);
+        console.error("Service Worker error:", error);
       });
   });
 }
