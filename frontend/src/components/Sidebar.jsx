@@ -202,14 +202,14 @@ function Sidebar({ profileName }) {
       await promptPromise;
 
       if (result.outcome === "accepted") {
-        setInstallMessage("PEOPRISM installation started.");
+  setInstallMessage("PEOPRISM installation is in progress.");
+  setMenuOpen(false);
 
-        setMenuOpen(false);
-      } else {
-        setInstallMessage(
-          "Installation cancelled. You can try again."
-        );
-      }
+  // Do not hide Install App until appinstalled fires.
+  checkInstalled();
+} else {
+  setInstallMessage("Installation cancelled. You can try again.");
+}
     } catch (error) {
       console.error(
         "PEOPRISM installation error:",
