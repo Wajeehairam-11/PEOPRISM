@@ -6783,3 +6783,500 @@ body {
     height: 19px !important;
   }
 }
+
+
+
+
+
+
+
+
+
+
+
+  .reports-pie-chart {
+    height: 220px !important;
+  }
+
+  .content-card,
+  .reports-chart-card {
+    padding: 15px !important;
+    border-radius: 14px;
+  }
+
+  .performance-header button,
+  .performance-header .add-performance-btn {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+
+/* Prevent flex/grid children and long labels from forcing overflow. */
+@media (max-width: 1024px) {
+  .dashboard-content > *,
+  .stats-grid > *,
+  .performance-stats > *,
+  .reports-charts-grid > *,
+  .reports-bottom-grid > *,
+  .department-grid > * {
+    min-width: 0;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    max-width: 100%;
+  }
+}
+
+
+
+
+
+/* =====================================
+   PEOPRISM PERFORMANCE RESPONSIVE FIX
+===================================== */
+
+.performance-page {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.performance-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.performance-header > div:last-child {
+  width: auto !important;
+  max-width: 100%;
+  min-width: 0;
+  flex: 0 1 260px;
+}
+
+.performance-header .add-employee-btn {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.performance-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.performance-stat-card {
+  min-width: 0;
+}
+
+.performance-table-card {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.performance-table-wrapper {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.performance-table {
+  min-width: 850px;
+}
+
+/* TABLET */
+@media (max-width: 1024px) {
+  .performance-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* PHONE */
+@media (max-width: 600px) {
+  .performance-page {
+    padding: 16px;
+  }
+
+  .performance-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .performance-header > div:last-child {
+    width: 100% !important;
+    flex: 1 1 100%;
+  }
+
+  .performance-header .add-employee-btn {
+    width: 100%;
+    justify-content: center;
+    align-self: stretch !important;
+  }
+
+  .performance-stats {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+
+  .performance-table-card {
+    padding: 15px;
+  }
+
+  .performance-search {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .performance-search input {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+
+
+
+
+
+
+
+
+/* =========================================
+   PEOPRISM DASHBOARD - RESPONSIVE LAYOUT
+========================================= */
+
+.dashboard {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.dashboard-header {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dashboard-header > div:first-child {
+  min-width: 0;
+  flex: 1 1 300px;
+}
+
+.dashboard-header h1 {
+  overflow-wrap: anywhere;
+}
+
+.stats-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dashboard-analytics {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+}
+
+.analytics-card {
+  min-width: 0;
+}
+
+.chart-container,
+.donut-container,
+.department-chart {
+  width: 100%;
+  min-width: 0;
+}
+
+/* LAPTOP */
+@media (max-width: 1200px) {
+  .dashboard {
+    padding: 30px;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* TABLET */
+@media (max-width: 900px) {
+  .dashboard {
+    padding: 24px;
+  }
+
+  .dashboard-header {
+    align-items: flex-start;
+  }
+
+  .dashboard-analytics {
+    grid-template-columns: 1fr;
+  }
+
+  .department-card {
+    grid-column: auto;
+  }
+
+  .chart-container {
+    height: 240px;
+  }
+}
+
+/* MOBILE */
+@media (max-width: 600px) {
+  .dashboard {
+    padding: 17px 14px;
+  }
+
+  .dashboard-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 15px;
+    margin-bottom: 24px;
+  }
+
+  .dashboard-header h1 {
+    font-size: 24px;
+    line-height: 1.35;
+    letter-spacing: -0.5px;
+  }
+
+  .dashboard-header .date-button {
+    width: fit-content;
+    max-width: 100%;
+    font-size: 12px;
+    padding: 10px 13px;
+  }
+
+  .stats-grid {
+    grid-template-columns: 1fr;
+    gap: 13px;
+  }
+
+  .stat-card {
+    padding: 17px;
+  }
+
+  .stat-bottom {
+    flex-wrap: wrap;
+  }
+
+  .dashboard-analytics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+    margin-top: 18px;
+  }
+
+  .analytics-card {
+    padding: 16px;
+    border-radius: 15px;
+  }
+
+  .chart-container {
+    height: 220px;
+  }
+
+  .donut-container {
+    height: 205px;
+  }
+
+  .department-chart {
+    height: 240px;
+  }
+
+  .dashboard-brand h2 {
+    font-size: 22px;
+  }
+
+  .subtitle {
+    font-size: 12px;
+    line-height: 1.6;
+  }
+}
+
+/* EXTRA SMALL PHONES */
+@media (max-width: 380px) {
+  .dashboard {
+    padding: 14px 11px;
+  }
+
+  .dashboard-header h1 {
+    font-size: 21px;
+  }
+
+  .stat-card {
+    padding: 14px;
+  }
+
+  .analytics-card {
+    padding: 13px;
+  }
+}
+
+
+
+/* =========================================
+   PEOPRISM - SIDEBAR RESPONSIVE FIX
+========================================= */
+
+/* DESKTOP */
+@media (min-width: 769px) {
+  .mobile-header {
+    display: none !important;
+  }
+
+  .sidebar-overlay {
+    display: none !important;
+  }
+
+  .app-layout {
+    display: flex;
+    flex-direction: row;
+    min-height: 100vh;
+    width: 100%;
+    overflow-x: clip;
+  }
+
+  .app-layout .sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    flex-shrink: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    transform: none;
+  }
+
+  .main-content {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+}
+
+/* TABLET AND MOBILE */
+@media (max-width: 768px) {
+  .app-layout {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    overflow-x: clip;
+  }
+
+  .mobile-header {
+    display: flex !important;
+    position: sticky;
+    top: 0;
+    width: 100%;
+    height: 68px;
+    min-height: 68px;
+    box-sizing: border-box;
+    z-index: 1300;
+  }
+
+  .app-layout .sidebar {
+    position: fixed !important;
+    top: 68px !important;
+    left: 0 !important;
+    bottom: 0;
+    width: min(280px, 85vw) !important;
+    min-width: 0 !important;
+    height: calc(100dvh - 68px) !important;
+    max-height: calc(100dvh - 68px);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    padding: 20px 16px;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    transform: translateX(-105%);
+    transition: transform 0.3s ease;
+    z-index: 1400;
+    background: #ffffff;
+  }
+
+  .app-layout .sidebar.sidebar-open {
+    transform: translateX(0);
+  }
+
+  .app-layout .sidebar .sidebar-brand {
+    display: none !important;
+  }
+
+  .app-layout .sidebar .sidebar-section {
+    flex: 0 0 auto;
+    margin-bottom: 20px;
+  }
+
+  .app-layout .sidebar .sidebar-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .app-layout .sidebar .sidebar-link {
+    width: 100%;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    padding: 12px;
+  }
+
+  .app-layout .sidebar .sidebar-bottom {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 20px;
+    flex-shrink: 0;
+  }
+
+  .sidebar-overlay {
+    display: block;
+    position: fixed;
+    inset: 68px 0 0;
+    width: 100%;
+    height: calc(100dvh - 68px);
+    background: rgba(10, 35, 38, 0.45);
+    z-index: 1350;
+  }
+
+  .main-content {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+  }
+}
+
+/* SMALL PHONES */
+@media (max-width: 480px) {
+  .mobile-header {
+    padding: 0 14px;
+  }
+
+  .mobile-brand h2 {
+    font-size: 16px;
+  }
+
+  .hamburger-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .app-layout .sidebar {
+    width: min(270px, 85vw) !important;
+    padding: 18px 14px;
+  }
+}
+
+/* ACCESSIBILITY */
+@media (prefers-reduced-motion: reduce) {
+  .app-layout .sidebar {
+    transition: none;
+  }
+}

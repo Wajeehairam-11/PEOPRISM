@@ -18,10 +18,190 @@ import {
   UserCircle,
   Megaphone,
   Wallet,
+  Share,
+  PlusSquare,
+  MoreVertical,
 } from "lucide-react";
 
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+
+// INSTALL INSTRUCTIONS
+function InstallGuide({ onClose }) {
+  const ua = navigator.userAgent;
+
+  const isIOS =
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === "MacIntel" &&
+      navigator.maxTouchPoints > 1);
+
+  const isSamsung = /SamsungBrowser/i.test(ua);
+
+  const isAndroid = /Android/i.test(ua);
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 999999,
+        background: "rgba(0,0,0,0.65)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "20px",
+      }}
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="install-guide-title"
+        onClick={(event) => event.stopPropagation()}
+        style={{
+          position: "relative",
+          width: "100%",
+          maxWidth: "390px",
+          background: "#ffffff",
+          color: "#075E63",
+          padding: "28px",
+          borderRadius: "20px",
+          boxShadow: "0 15px 50px rgba(0,0,0,0.25)",
+        }}
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close installation guide"
+          style={{
+            position: "absolute",
+            top: "15px",
+            right: "15px",
+            border: "none",
+            background: "transparent",
+            cursor: "pointer",
+            color: "#075E63",
+          }}
+        >
+          <X size={23} />
+        </button>
+
+        <div style={{ textAlign: "center" }}>
+          <Download size={38} />
+
+          <h2
+            id="install-guide-title"
+            style={{ margin: "12px 0 8px" }}
+          >
+            Install PEOPRISM
+          </h2>
+
+          <p style={{ color: "#666", lineHeight: 1.6 }}>
+            Add PEOPRISM to your home screen for quick
+            access to your employee workspace.
+          </p>
+        </div>
+
+        {isIOS ? (
+          <div style={{ marginTop: "22px" }}>
+            <h3>Install on iPhone / iPad</h3>
+
+            <p style={{ color: "#555", lineHeight: 1.8 }}>
+              1. Open PEOPRISM in Safari.
+              <br />
+              2. Tap the Share button.
+              <br />
+              3. Select Add to Home Screen.
+              <br />
+              4. Tap Add.
+            </p>
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                background: "#E9F7F5",
+                padding: "12px",
+                borderRadius: "10px",
+              }}
+            >
+              <Share size={23} />
+              <span>Share → Add to Home Screen</span>
+            </div>
+          </div>
+        ) : isSamsung ? (
+          <div style={{ marginTop: "22px" }}>
+            <h3>Install on Samsung Internet</h3>
+
+            <p style={{ color: "#555", lineHeight: 1.8 }}>
+              1. Open the browser menu.
+              <br />
+              2. Select Add page to.
+              <br />
+              3. Select Home screen.
+              <br />
+              4. Confirm Add.
+            </p>
+          </div>
+        ) : isAndroid ? (
+          <div style={{ marginTop: "22px" }}>
+            <h3>Install on Android</h3>
+
+            <p style={{ color: "#555", lineHeight: 1.8 }}>
+              1. Open your browser menu (⋮).
+              <br />
+              2. Select Install app or Add to Home Screen.
+              <br />
+              3. Confirm installation.
+            </p>
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                background: "#E9F7F5",
+                padding: "12px",
+                borderRadius: "10px",
+              }}
+            >
+              <MoreVertical size={23} />
+              <span>Browser menu → Install App</span>
+            </div>
+          </div>
+        ) : (
+          <div style={{ marginTop: "22px" }}>
+            <h3>Install PEOPRISM</h3>
+
+            <p style={{ color: "#555", lineHeight: 1.8 }}>
+              Open your browser menu and select
+              Install App or Add to Home Screen.
+            </p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onClose}
+          style={{
+            width: "100%",
+            marginTop: "22px",
+            padding: "13px",
+            background: "#075E63",
+            color: "#ffffff",
+            border: "none",
+            borderRadius: "10px",
+            fontWeight: "600",
+            cursor: "pointer",
+          }}
+        >
+          Got it
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function Sidebar({ profileName }) {
   const navigate = useNavigate();
@@ -31,6 +211,7 @@ function Sidebar({ profileName }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(false);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
 
   const role = user?.role;
 
@@ -57,11 +238,16 @@ function Sidebar({ profileName }) {
 
   // PWA INSTALL DETECTION
   useEffect(() => {
-    const standalone =
-      window.matchMedia("(display-mode: standalone)").matches ||
-      window.navigator.standalone === true;
+    const checkInstalled = () => {
+      const standalone =
+        window.matchMedia("(display-mode: standalone)").matches ||
+        window.matchMedia("(display-mode: fullscreen)").matches ||
+        window.navigator.standalone === true;
 
-    setIsInstalled(standalone);
+      setIsInstalled(standalone);
+    };
+
+    checkInstalled();
 
     const handleBeforeInstallPrompt = (event) => {
       event.preventDefault();
@@ -71,6 +257,7 @@ function Sidebar({ profileName }) {
     const handleAppInstalled = () => {
       setIsInstalled(true);
       setInstallPrompt(null);
+      setShowInstallGuide(false);
     };
 
     window.addEventListener(
@@ -80,13 +267,24 @@ function Sidebar({ profileName }) {
 
     window.addEventListener("appinstalled", handleAppInstalled);
 
+    const mediaQuery = window.matchMedia(
+      "(display-mode: standalone)"
+    );
+
+    mediaQuery.addEventListener?.("change", checkInstalled);
+
     return () => {
       window.removeEventListener(
         "beforeinstallprompt",
         handleBeforeInstallPrompt
       );
 
-      window.removeEventListener("appinstalled", handleAppInstalled);
+      window.removeEventListener(
+        "appinstalled",
+        handleAppInstalled
+      );
+
+      mediaQuery.removeEventListener?.("change", checkInstalled);
     };
   }, []);
 
@@ -105,25 +303,32 @@ function Sidebar({ profileName }) {
 
   // INSTALL APP
   const handleInstall = async () => {
-    if (!installPrompt) {
-      alert(
-        "To install PEOPRISM, open your browser menu and select Install App or Add to Home Screen."
-      );
+    if (isInstalled) return;
+
+    // Native browser installation prompt
+    if (installPrompt) {
+      try {
+        await installPrompt.prompt();
+
+        const result = await installPrompt.userChoice;
+
+        if (result.outcome === "accepted") {
+          setIsInstalled(true);
+          setInstallPrompt(null);
+          setMenuOpen(false);
+        } else {
+          console.log("PEOPRISM installation dismissed.");
+        }
+      } catch (error) {
+        console.error("PEOPRISM installation error:", error);
+        setShowInstallGuide(true);
+      }
+
       return;
     }
 
-    try {
-      await installPrompt.prompt();
-
-      const result = await installPrompt.userChoice;
-
-      if (result.outcome === "accepted") {
-        setIsInstalled(true);
-        setInstallPrompt(null);
-      }
-    } catch (error) {
-      console.error("App installation error:", error);
-    }
+    // Fallback for browsers without native prompt
+    setShowInstallGuide(true);
   };
 
   // LOGOUT
@@ -364,6 +569,13 @@ function Sidebar({ profileName }) {
           </div>
         </div>
       </aside>
+
+      {/* INSTALL GUIDE */}
+      {showInstallGuide && (
+        <InstallGuide
+          onClose={() => setShowInstallGuide(false)}
+        />
+      )}
     </>
   );
 }

@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
@@ -45,7 +46,7 @@ function Auth() {
   const [resetEmail, setResetEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [confirmNewPassword] = useState("");
 
   // OTP TIMER AND SPAM REMINDER
   const [showSpamReminder, setShowSpamReminder] = useState(false);
@@ -253,7 +254,6 @@ function Auth() {
 
       setOtp("");
       setNewPassword("");
-      setConfirmNewPassword("");
     } catch (err) {
       setError(err.message);
     } finally {
